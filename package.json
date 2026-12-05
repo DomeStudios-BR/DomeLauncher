@@ -4,12 +4,10 @@
   "version": "0.4.6",
   "type": "module",
   "scripts": {
-    "dev": "bunx --package @tauri-apps/cli tauri dev",
+    "dev": "cargo run --locked --manifest-path src-gpui/Cargo.toml",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "bunx --package @tauri-apps/cli tauri",
     "vite": "vite",
-    "tauri:build": "bunx --package @tauri-apps/cli tauri build",
     "verificar:skins": "node scripts/verificar-modelos-skin.ts",
     "verificar:favoritos": "node scripts/verificar-favoritos.mjs",
     "verificar:motd": "bun test scripts/testes/motdMinecraft.test.ts && node scripts/verificar-motd.mjs",
@@ -23,7 +21,7 @@
     "verificar:conteudo-instancia": "node scripts/verificar-conteudo-instancia.mjs",
     "verificar:relatos": "node scripts/verificar-relatos.mjs",
     "verificar:crash": "node scripts/verificar-diagnostico-crash.mjs",
-    "verificar": "bun run build && cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml --all-targets",
+    "verificar": "bun run build && cargo fmt --manifest-path src-gpui/Cargo.toml --all -- --check && cargo clippy --locked --manifest-path src-gpui/Cargo.toml --all-targets -- -D warnings && cargo test --locked --manifest-path src-gpui/Cargo.toml --all-targets",
     "verificar:social": "node scripts/verificar-transferencias-sociais.ts",
     "verificar:recolhimento-social": "node scripts/verificar-recolhimento-social.mjs"
   },
@@ -65,7 +63,6 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
-    "@tauri-apps/cli": "2.11.4",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^4.7.0",

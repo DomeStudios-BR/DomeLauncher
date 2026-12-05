@@ -1,5 +1,9 @@
 # Comunicação do DomeLauncher com a API
 
+Na Dev-GPUI, os serviços Rust ficam em `src-gpui/src` e os fluxos portados os chamam diretamente.
+Os contratos HTTP descritos aqui continuam aplicáveis. As referências a `invoke`, WebView, CSP e
+`src-tauri/` descrevem o fluxo do aplicativo na Dev-Tauri, usado como referência de comportamento.
+
 ## Relatos de problemas
 
 O botão Reportar problema abre um modal com título, descrição e prévia dos dados públicos do perfil Dome,
@@ -52,6 +56,11 @@ antes de abrir um novo relato. As tentativas de confirmação no mesmo modal con
 O código local não configura a credencial de produção e não comprova a implantação da rota.
 
 ## Identidade Dome e onboarding
+
+Na Dev-GPUI, o launcher abre a página oficial de login num processo auxiliar. A URL inicial e o
+retorno OAuth passam por pipes. O código é trocado no núcleo depois de validar origem, caminho,
+estado da tentativa e PKCE. As chamadas de sessão Dome e o arquivo protegido são os mesmos.
+O painel GPUI consulta amigos e mensagens pelas rotas HTTP descritas abaixo.
 
 O login Microsoft é a entrada principal do launcher. Após validar a conta Minecraft, o comando nativo troca o token
 Minecraft por uma sessão Dome em `POST /api/launcher/auth/minecraft/exchange`. A DomeAPI valida o token diretamente
@@ -116,6 +125,10 @@ O MOTD ocupa até duas linhas; jogadores e latência ficam em um rodapé separad
 O endereço e a instância ficam disponíveis ao passar o mouse sobre o conteúdo do servidor.
 
 ## Texturas de skins e capas
+
+Na Dev-GPUI, as malhas e animações glTF originais são renderizadas nativamente. A tela usa os
+mesmos serviços Rust para consultar cosméticos, baixar texturas, enviar PNG e aplicar a capa. A
+última prévia da conta fica no cache local e reaparece se uma consulta falhar.
 
 As prévias 3D e miniaturas usam `baixar_textura_minecraft` para obter texturas de
 `textures.minecraft.net/texture/` pelo processo nativo. O comando força HTTPS, recusa redirecionamentos,

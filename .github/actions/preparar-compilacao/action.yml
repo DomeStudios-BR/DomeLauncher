@@ -52,7 +52,7 @@ runs:
                   ~/.cargo/registry/index
                   ~/.cargo/registry/cache
                   ~/.cargo/git/db
-              key: dependencias-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'src-tauri/Cargo.lock') }}
+              key: dependencias-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'src-gpui/Cargo.lock') }}
               restore-keys: |
                   dependencias-v1-${{ runner.os }}-
 
@@ -60,11 +60,11 @@ runs:
           uses: actions/cache@v4
           with:
               path: |
-                  src-tauri/target/${{ inputs.perfil }}
-                  !src-tauri/target/${{ inputs.perfil }}/bundle
-                  !src-tauri/target/${{ inputs.perfil }}/incremental
+                  src-gpui/target/${{ inputs.perfil }}
+                  !src-gpui/target/${{ inputs.perfil }}/bundle
+                  !src-gpui/target/${{ inputs.perfil }}/incremental
               key: >-
                   rust-v2-${{ runner.os }}-${{ runner.arch }}-1.99.0-${{ inputs.perfil }}-${{
-                  hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml') }}-${{ steps.origem.outputs.commit }}
+                  hashFiles('src-gpui/Cargo.lock', 'src-gpui/Cargo.toml') }}-${{ steps.origem.outputs.commit }}
               restore-keys: |
                   rust-v2-${{ runner.os }}-${{ runner.arch }}-1.99.0-${{ inputs.perfil }}-

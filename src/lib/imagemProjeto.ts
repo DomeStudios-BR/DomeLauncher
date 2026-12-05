@@ -1,4 +1,4 @@
-import iconeDomeLauncher from "../../src-tauri/icons/icon.png";
+import iconeDomeLauncher from "../../src-gpui/assets/icons/icon.png";
 
 export const ICONE_DOME_LAUNCHER = iconeDomeLauncher;
 

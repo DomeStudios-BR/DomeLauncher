@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const temporario = await mkdtemp(join(tmpdir(), "dome-modelos-skin-"));
-const configuracao = JSON.parse(await readFile(join(raiz, "src-tauri/tauri.conf.json"), "utf8"));
+const configuracao = JSON.parse(await readFile(join(raiz, "scripts/fixtures/tauri.conf.json"), "utf8"));
 const politicaAtual: string = configuracao.app.security.csp;
 const politicaAnterior = politicaAtual.replace(/connect-src[^;]+/, (diretiva) =>
     diretiva.replace(/\sdata:/g, ""),

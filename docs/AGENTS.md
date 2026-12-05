@@ -12,6 +12,91 @@ Instruções explícitas da tarefa têm prioridade sobre este guia.
 4. Siga a chamada da interface até o comando Rust, persistência ou serviço externo antes de editar.
 5. Faça a menor mudança coesa que resolve a tarefa. Evite refatorações e atualizações sem relação com o pedido.
 
+## Desenvolvimento da Dev-GPUI
+
+O executável desktop da Dev-GPUI está em `src-gpui`. Use `bun run dev` na raiz para rodá-lo.
+O aplicativo usa GPUI 0.2.2 e Tokio. A UI chama os serviços Rust diretamente, liga operações longas ao
+runtime Tokio e atualiza o estado na thread da janela. A pasta de dados, o formato dos arquivos de
+instância e a proteção DPAPI no Windows vêm da implementação anterior. Use uma pasta de dados isolada
+via `XDG_DATA_HOME` no Linux ao testar alterações que gravam dados.
+
+No Linux, tenha Vulkan e um driver com suporte a Vulkan, Fontconfig, OpenSSL, Wayland, XCB, X11 e
+xkbcommon. A janela de autenticação usa GTK 3 e WebKitGTK 4.1 no Linux e WebView2 no Windows.
+As dependências de desenvolvimento usadas pela CI estão no workflow de validação.
+O lockfile fixa o conjunto de dependências compatível com GPUI 0.2.2, inclusive a versão de libc que
+compila com o xattr 0.2.3, dependência transitiva do cliente HTTP do GPUI. Use `--locked` nas builds.
+
+| Caminho | Responsabilidade |
+| --- | --- |
+| `src-gpui/src/interface.rs`, `src-gpui/src/interface/` | Janela, estado de navegação, componentes e telas nativas |
+| `src-gpui/src/aplicacao/`, `src-gpui/src/comandos/` | Serviços Rust de instâncias, conteúdo, Java e rede |
+| `src-gpui/src/servicos.rs` | Eventos de operações e estado do diagnóstico de crash |
+| `src-gpui/src/launcher.rs` | Modelos, dados locais e persistência protegida |
+| `src/`, `index.html`, `scripts/verificar-*` | Interface e verificações de referência visual e funcional |
+
+A referência é o commit `d825c65` da Dev-Tauri. Confira o tamanho padrão de 1280 × 800, o mínimo de
+960 × 640, a barra lateral de 81 px, a barra superior de 68 px, o raio de 41 px, as fontes Minecraft
+e Sora e os ícones pixelados, além dos estados de carregamento, erro, vazio e seleção. Compare as duas
+janelas com os mesmos dados, escala e resolução. Capture também a abertura de modais, foco por teclado
+e os estados do painel social.
+
+O Início, a Biblioteca, a criação de instâncias, a barra de jogo, a busca no Modrinth e no CurseForge,
+as consultas de conteúdo, mundos, servidores e logs da instância e parte de Configurações já têm
+interface nativa. A área de conteúdo recebe arquivos pela seleção nativa ou por arrasto e permite
+ativar, desativar e excluir conteúdo instalado. O onboarding e o modal Microsoft usam GPUI. A janela com a página oficial do
+provedor roda em um processo auxiliar e devolve o endereço do callback por um pipe. Preserve a validação
+da origem, do caminho, do estado da tentativa e do PKCE, além do encerramento do filho quando o launcher
+fechar. As credenciais usam os arquivos protegidos do núcleo. O onboarding armazena sua conclusão
+na pasta de dados do launcher e reconhece instalações com contas ou instâncias existentes.
+
+O painel Social usa a sessão Dome para consultar amigos e conversar, aceitar ou recusar solicitações e
+enviar convites. Perfis podem ser abertos e aceitam comentários. A consulta periódica sustenta essa
+etapa da interface. A atualização em tempo real por Socket.IO, as transferências sociais, a edição
+completa do perfil, a gestão completa de conteúdo e os instaladores com
+atualização assinada ainda precisam ser portados.
+
+A coleção de Favoritos GPUI usa `favoritos-gpui.sqlite` na pasta de dados. A coleção de visitante e as
+coleções autenticadas têm chaves distintas. A transferência de favoritos novos do visitante para o
+perfil é feita em uma única transação, com alterações de rede pendentes até confirmação pela DomeAPI.
+Os favoritos podem ser adicionados pelo Explorar, filtrados, movidos para grupos e removidos.
+
+No Início, a Biblioteca reserva altura suficiente para alinhar seu cabeçalho a 24 px do topo da área
+de conteúdo. Com muitas instâncias, o cabeçalho permanece visível enquanto os cartões continuam
+rolando. As áreas roláveis GPUI usam `interface/rolagem.rs` para animar o movimento da roda do mouse.
+
+Explorar consulta os catálogos Modrinth, CurseForge e Dome. Explorar e Favoritos abrem o detalhe
+na janela GPUI, com descrição, galeria, versões, changelog e conteúdo relacionado. Mods, resource
+packs e shaders permitem escolher a instância e filtram as versões pelo ambiente dela. Modpacks
+podem ser instalados como novas cópias. A instalação de Modrinth e CurseForge prepara o pacote e os
+metadados em uma pasta temporária antes de publicar a instância, preservando o fluxo de cópias e a
+reserva de nomes. A gestão de versões em instâncias instaladas, a descoberta de servidores e os
+filtros completos da busca ainda precisam ser portados.
+
+Projetos usa a sessão Dome para listar modpacks próprios, servidores Java e a fila de moderação.
+O editor tem cinco etapas de criação e permite salvar apresentação e descrição, preparar versões
+de uma instância elegível ou de um arquivo .dome, enviar para análise e retirar ou excluir publicações.
+A moderação envia a revisão lida da API. O editor de descrição GPUI usa Markdown com prévia e anexos.
+A edição visual completa de rich text, o gerador de ícones e a reprodução de vídeo em linha ainda
+precisam de paridade com a referência.
+
+A aba Skins renderiza os arquivos glTF clássico e slim originais na janela GPUI, com zoom, rotação
+e as animações do modelo em repouso e ao clicar. O editor usa os serviços Minecraft de cosméticos,
+salva a biblioteca em `skins-gpui.sqlite` e guarda a última prévia por UUID. As nove skins padrão são
+compartilhadas com a interface de referência. A biblioteca local da WebView ainda precisa de
+migração para a coleção GPUI. Valide envio de PNG e seleção de capa com uma conta de teste antes de
+declarar paridade nesse fluxo.
+
+`bun run verificar` compila a interface web de referência e verifica formatação, Clippy e testes Rust
+do executável GPUI. As suítes existentes em `scripts/tests` e `scripts/testes` cobrem a lógica da
+referência web. Testes com IPC simulado exercitam a referência. Valide os fluxos nativos separadamente
+ao portar cada tela. O workflow de publicação Tauri está disponível na Dev-Tauri para builds daquela
+versão.
+
+## Referência da versão Tauri
+
+As seções a seguir descrevem o aplicativo da Dev-Tauri e seus contratos para a migração. Os caminhos
+`src-tauri/` e os comandos de bundle destas seções referem-se àquela branch.
+
 ## Produto e documentação
 
 Launcher desktop de Minecraft com React 19, TypeScript e Vite na WebView, e Rust/Tauri 2 para operações nativas.
