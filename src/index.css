@@ -1,0 +1,331 @@
+@import "@fontsource/sora/latin-400.css";
+@import "@fontsource/sora/latin-500.css";
+@import "@fontsource/sora/latin-600.css";
+@import "@fontsource/sora/latin-700.css";
+@import "@fontsource/sora/latin-800.css";
+@import "tailwindcss" source(none);
+@source "./";
+@source "../index.html";
+
+@font-face {
+  font-family: "MinecraftSeven";
+  src: url("./assets/fonts/MinecraftSeven.woff") format("woff");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MinecraftTen";
+  src: url("./assets/fonts/MinecraftTen.woff") format("woff");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --mc-fundo: #0a0a0a;
+  --mc-superficie: #141414;
+  --mc-cartao: #1b1b1b;
+  --mc-borda: #2f2f2f;
+  --mc-borda-forte: #4b4b4b;
+  --mc-texto: #f4f4f4;
+  --mc-texto-suave: #b6b6b6;
+  --cor-acento-50: #ecfdf5;
+  --cor-acento-100: #d1fae5;
+  --cor-acento-200: #a7f3d0;
+  --cor-acento-300: #6ee7b7;
+  --cor-acento-400: #34d399;
+  --cor-acento-500: #10b981;
+  --cor-acento-600: #059669;
+  --cor-acento-700: #047857;
+  --cor-acento-800: #065f46;
+  --cor-acento-900: #064e3b;
+  --cor-acento-rgb: 16, 185, 129;
+  --mc-verde: var(--cor-acento-500);
+  --mc-verde-hover: var(--cor-acento-400);
+  --mc-vermelho: #d55656;
+  --color-emerald-50: var(--cor-acento-50);
+  --color-emerald-100: var(--cor-acento-100);
+  --color-emerald-200: var(--cor-acento-200);
+  --color-emerald-300: var(--cor-acento-300);
+  --color-emerald-400: var(--cor-acento-400);
+  --color-emerald-500: var(--cor-acento-500);
+  --color-emerald-600: var(--cor-acento-600);
+  --color-emerald-700: var(--cor-acento-700);
+  --color-emerald-800: var(--cor-acento-800);
+  --color-emerald-900: var(--cor-acento-900);
+}
+
+* {
+  box-sizing: border-box;
+  text-shadow: none;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: "Sora", "Segoe UI", sans-serif;
+  background-color: var(--mc-fundo);
+  color: var(--mc-texto);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: "Sora", "Segoe UI", sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: "Sora", "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+img,
+canvas,
+svg {
+  image-rendering: auto;
+  shape-rendering: auto;
+}
+
+.app-shell {
+  background-color: var(--mc-fundo);
+}
+
+.launcher-shell {
+  --altura-topbar: 68px;
+  --raio-fusao-menu: 26px;
+  background:
+    radial-gradient(980px 420px at 84% -190px, rgba(0, 212, 146, 0.08), rgba(0, 212, 146, 0) 64%),
+    linear-gradient(180deg, #101010 0%, #0f0f0f 100%);
+}
+
+[data-destino-arrasto] {
+  position: relative;
+}
+
+[data-destino-arrasto]::after {
+  content: "";
+  position: absolute;
+  background: #34d399;
+  pointer-events: none;
+  z-index: 2;
+}
+
+[data-modo-visualizacao="grid"][data-destino-arrasto]::after {
+  top: 0;
+  bottom: 0;
+  width: 3px;
+}
+
+[data-modo-visualizacao="grid"][data-destino-arrasto="antes"]::after { left: -5px; }
+[data-modo-visualizacao="grid"][data-destino-arrasto="depois"]::after { right: -5px; }
+
+[data-modo-visualizacao="list"][data-destino-arrasto]::after {
+  left: 0;
+  right: 0;
+  height: 3px;
+}
+
+[data-modo-visualizacao="list"][data-destino-arrasto="antes"]::after { top: -3px; }
+[data-modo-visualizacao="list"][data-destino-arrasto="depois"]::after { bottom: -3px; }
+
+.launcher-side-menu {
+  position: relative;
+  background-color: #101010;
+}
+
+.launcher-side-menu::after {
+  content: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: rgba(255, 255, 255, 0.1);
+  pointer-events: none;
+}
+
+.launcher-menu-topo {
+  min-height: var(--altura-topbar);
+  display: flex;
+  align-items: center;
+  background-color: #0d1117;
+  border-bottom: 0;
+}
+
+.launcher-corpo {
+  background-color: #101010;
+}
+
+.launcher-principal {
+  background-color: transparent;
+}
+
+.launcher-social {
+  position: relative;
+  padding: 14px;
+  background: #101010;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  scrollbar-color: rgba(255, 255, 255, 0.2) rgba(255, 255, 255, 0.035);
+  scrollbar-width: thin;
+}
+
+.launcher-social::-webkit-scrollbar {
+  width: 6px;
+}
+
+.launcher-social::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.launcher-social::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.launcher-social::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 231, 183, 0.5);
+}
+
+.scrollbar-amigos {
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  scrollbar-width: thin;
+}
+
+.scrollbar-amigos::-webkit-scrollbar {
+  width: 3px;
+}
+
+.scrollbar-amigos::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-amigos::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.scrollbar-amigos::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 231, 183, 0.45);
+}
+
+.launcher-social::before {
+  content: none;
+}
+
+.app-bg-orbe,
+.app-bg-trama {
+  display: none !important;
+}
+
+.glass-topbar {
+  background-color: #101010;
+  border-bottom: 0;
+}
+
+.launcher-topbar {
+  position: relative;
+  z-index: 8;
+}
+
+.launcher-painel-conteudo.launcher-painel-instancia {
+  background-color: #0d0d0e;
+}
+
+.launcher-painel-conteudo {
+  position: relative;
+  margin-left: 10px;
+  background-color: #171717;
+  border: 0;
+  border-top-left-radius: 41px;
+  box-shadow: none;
+  overflow-x: hidden;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-custom::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.scrollbar-custom::-webkit-scrollbar-track {
+  background: var(--mc-fundo);
+}
+
+.scrollbar-custom::-webkit-scrollbar-thumb {
+  background: var(--mc-superficie);
+  border: 1px solid var(--mc-borda-forte);
+}
+
+.scrollbar-custom::-webkit-scrollbar-thumb:hover {
+  background: var(--mc-cartao);
+}
+
+.fonte-mono {
+  font-family: "Sora", "Segoe UI", sans-serif;
+}
+
+.painel-vivo {
+  border: 1px solid var(--mc-borda);
+  background-color: var(--mc-cartao);
+}
+
+.halo-verde {
+  border-color: var(--mc-verde);
+}
+
+.shadow-realce-selecao {
+  box-shadow:
+    0 0 0 1px rgba(var(--cor-acento-rgb), 0.28),
+    0 0 24px rgba(var(--cor-acento-rgb), 0.22) !important;
+}
+
+/* Melhora de legibilidade para textos muito apagados */
+.text-white\/20 {
+  color: rgba(255, 255, 255, 0.58) !important;
+}
+
+.text-white\/30 {
+  color: rgba(255, 255, 255, 0.66) !important;
+}
+
+.text-white\/40 {
+  color: rgba(255, 255, 255, 0.74) !important;
+}
+
+.text-white\/50 {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+.text-white\/60 {
+  color: rgba(255, 255, 255, 0.86) !important;
+}
+
+[class*="text-[10px]"] {
+  font-size: 11px !important;
+}
