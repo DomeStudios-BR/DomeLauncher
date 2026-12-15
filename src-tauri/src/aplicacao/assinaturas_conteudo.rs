@@ -4,7 +4,7 @@ pub(super) fn fingerprint_curseforge(caminho: &std::path::Path) -> Result<u32, S
     Ok(fingerprint_bytes_curseforge(&bytes))
 }
 
-pub(super) fn fingerprint_bytes_curseforge(bytes: &[u8]) -> u32 {
+pub(crate) fn fingerprint_bytes_curseforge(bytes: &[u8]) -> u32 {
     let normalizados = bytes
         .iter()
         .copied()

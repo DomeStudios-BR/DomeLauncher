@@ -4,7 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { consultarModpacksDome, type ModpackDome, type VersaoModpackDome } from '../../services/modpacksDome';
 import { CONFIGURACAO_SOCIAL } from '../../lib/configuracaoSocial';
 import type { PedidoPublicacaoModpack } from '../../lib/eventosModpacksDome';
-import { caminhoPublicavel } from './SelecaoConteudoModpack';
+import { caminhoConteudo } from './SelecaoConteudoModpack';
 import { converterIconeModpack } from './iconeModpack';
 import type { PreviaPacoteSocial } from '../social/TransferenciasSociais';
 import type { Instance } from '../../hooks/useLauncher';
@@ -241,40 +241,35 @@ export function useEditorModpacks(pedido: PedidoPublicacaoModpack, modal: boolea
     }
 
     async function enviarVersao(projeto: ModpackDome) {
-        let temporario: string | undefined;
-        try {
-            let arquivo = caminho;
-            if (instanciaId) {
-                const resultado = await invoke<{ caminhoArquivo: string }>('export_launcher_social_sync_package', {
-                    instanceId: instanciaId,
-                    arquivosConfiguracao: [...arquivosSelecionados],
-                    arquivosReferencia: null,
-                });
-                arquivo = resultado.caminhoArquivo;
-                temporario = arquivo;
-            }
+        if (instanciaId) {
+            setSucesso('Enviando: os mods são referenciados e só as configurações sobem no pacote...');
+            await invoke('publicar_instancia_modpack_dome', {
+                apiBaseUrl: CONFIGURACAO_SOCIAL.apiBaseUrl,
+                projetoId: projeto.id,
+                instanceId: instanciaId,
+                arquivosConfiguracao: [...arquivosSelecionados],
+                dados: { numero, notas, canal },
+            });
+        } else {
             await invoke('publicar_versao_modpack_dome', {
                 apiBaseUrl: CONFIGURACAO_SOCIAL.apiBaseUrl,
                 projetoId: projeto.id,
-                caminhoArquivo: arquivo,
+                caminhoArquivo: caminho,
                 dados: { numero, notas, canal },
             });
-            const lista = await consultarModpacksDome<VersaoModpackDome[]>('minhas-versoes', projeto.id);
-            setVersoes(lista);
-            setSelecionado({ ...projeto, publicado: true });
-            setProjetos((atuais) =>
-                atuais.map((item) => (item.id === projeto.id ? { ...item, publicado: true } : item)),
-            );
-            setNumero('');
-            setNotas('');
-            setCaminho('');
-            setSucesso('Versão publicada no Explorar.');
-            setNovaVersao(false);
-            window.dispatchEvent(new Event('dome-modpacks-atualizados'));
-        } finally {
-            if (temporario)
-                await invoke('descartar_pacote_social', { caminhoArquivo: temporario }).catch(() => undefined);
         }
+        const lista = await consultarModpacksDome<VersaoModpackDome[]>('minhas-versoes', projeto.id);
+        setVersoes(lista);
+        setSelecionado({ ...projeto, publicado: true });
+        setProjetos((atuais) =>
+            atuais.map((item) => (item.id === projeto.id ? { ...item, publicado: true } : item)),
+        );
+        setNumero('');
+        setNotas('');
+        setCaminho('');
+        setSucesso('Versão publicada no Explorar.');
+        setNovaVersao(false);
+        window.dispatchEvent(new Event('dome-modpacks-atualizados'));
     }
 
     async function escolherArquivo() {
@@ -400,10 +395,10 @@ export function useEditorModpacks(pedido: PedidoPublicacaoModpack, modal: boolea
             throw new Error('Aguarde a leitura dos arquivos da instância.');
         }
         if (
-            previaConteudo.previa.arquivos.some((arquivo) => caminhoPublicavel(arquivo.caminho)) &&
+            !previaConteudo.previa.arquivos.some((arquivo) => caminhoConteudo(arquivo.caminho)) &&
             !arquivosSelecionados.size
         ) {
-            throw new Error('Selecione os arquivos ou pastas que deseja publicar.');
+            throw new Error('A instância não tem mods. Selecione as configurações que deseja publicar.');
         }
     }
 

@@ -24,6 +24,9 @@ pub struct ArquivoSocial {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReferenciaModrinth {
+    /// `modrinth`, `curseforge` ou `dome`. Vazio em pacotes antigos equivale a `modrinth`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origem: String,
     pub versao_id: String,
     pub url: String,
 }
@@ -311,7 +314,7 @@ pub fn exportar_previa(
         .collect();
     for arquivo in &arquivos {
         if let Some(referencia) = &arquivo.referencia {
-            validar_url_modrinth(&referencia.url)?;
+            validar_url_referencia(&referencia.url)?;
         }
     }
     if arquivos
@@ -444,7 +447,7 @@ pub fn validar_pacote(caminho: &Path) -> Result<(), String> {
         for arquivo in arquivos {
             if let Some(referencia) = &arquivo.referencia {
                 validar_nome(&arquivo.caminho)?;
-                validar_url_modrinth(&referencia.url)?;
+                validar_url_referencia(&referencia.url)?;
                 if arquivo.configuracao
                     || !["mods/", "resourcepacks/", "shaderpacks/"]
                         .iter()
@@ -475,17 +478,132 @@ pub fn validar_pacote(caminho: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn validar_url_modrinth(endereco: &str) -> Result<(), String> {
+/// Host da API Dome que hospeda os mods que não estão no Modrinth nem no CurseForge.
+fn host_api_dome() -> String {
+    let base = option_env!("DOME_API_PUBLIC_URL").unwrap_or("https://api.domestudios.com.br");
+    url::Url::parse(base)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+pub(crate) fn validar_url_referencia(endereco: &str) -> Result<(), String> {
     let url = url::Url::parse(endereco).map_err(|e| e.to_string())?;
-    if url.scheme() != "https"
-        || url.host_str() != Some("cdn.modrinth.com")
-        || url.port().is_some()
+    let host = url.host_str().unwrap_or_default();
+    let local = cfg!(debug_assertions) && matches!(host, "localhost" | "127.0.0.1");
+    let permitido = matches!(
+        host,
+        "cdn.modrinth.com" | "edge.forgecdn.net" | "mediafilez.forgecdn.net"
+    ) || ((host == host_api_dome() || local)
+        && url.path().starts_with("/api/launcher/modpacks/arquivos/"));
+    if (url.scheme() != "https" && !local)
+        || !permitido
+        || (url.port().is_some() && !local)
         || !url.username().is_empty()
         || url.password().is_some()
     {
         return Err("Origem de conteúdo inválida.".into());
     }
     Ok(())
+}
+
+/// Prévia para publicar um modpack Dome: todo o conteúdo (mods, resourcepacks e shaderpacks)
+/// entra sempre, e das demais pastas só os arquivos escolhidos.
+pub fn previa_modpack_dome(
+    instancia: &Instance,
+    configuracoes: &[String],
+) -> Result<PreviaSocial, String> {
+    let caminhos: Vec<String> = previa_rapida(instancia)?
+        .arquivos
+        .into_iter()
+        .filter(|a| !a.configuracao || configuracoes.contains(&a.caminho))
+        .map(|a| a.caminho)
+        .collect();
+    previa_selecionada(instancia, &caminhos)
+}
+
+/// Referencia pelo CurseForge o conteúdo que o Modrinth não identificou. Arquivos que o
+/// autor não libera para download externo ficam sem referência.
+pub async fn identificar_curseforge(mut previa: PreviaSocial, raiz: &Path) -> PreviaSocial {
+    let candidatos: Vec<(usize, PathBuf)> = previa
+        .arquivos
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| !a.configuracao && a.referencia.is_none())
+        .map(|(i, a)| (i, raiz.join(&a.caminho)))
+        .collect();
+    if candidatos.is_empty() {
+        return previa;
+    }
+    let Ok(Ok(digitais)) = tokio::task::spawn_blocking(move || {
+        candidatos
+            .into_iter()
+            .map(|(i, caminho)| {
+                std::fs::read(caminho)
+                    .map(|bytes| (i, crate::aplicacao::fingerprint_bytes_curseforge(&bytes)))
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })
+    .await
+    else {
+        return previa;
+    };
+    let Ok(cliente) = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+    else {
+        return previa;
+    };
+    for lote in digitais.chunks(500) {
+        let corpo =
+            serde_json::json!({ "fingerprints": lote.iter().map(|(_, f)| f).collect::<Vec<_>>() });
+        let Ok(requisicao) = crate::anexar_headers_curseforge(
+            cliente
+                .post(format!("{}/fingerprints", crate::CURSEFORGE_API_BASE))
+                .json(&corpo),
+        ) else {
+            return previa;
+        };
+        let Ok(resposta) = requisicao.send().await else {
+            continue;
+        };
+        if !resposta.status().is_success() {
+            continue;
+        }
+        let Ok(dados) = resposta.json::<serde_json::Value>().await else {
+            continue;
+        };
+        for item in dados["data"]["exactMatches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let remoto = &item["file"];
+            let (Some(digital), Some(id), Some(url)) = (
+                remoto["fileFingerprint"].as_u64(),
+                remoto["id"].as_u64(),
+                remoto["downloadUrl"].as_str(),
+            ) else {
+                continue;
+            };
+            if validar_url_referencia(url).is_err() {
+                continue;
+            }
+            for (indice, _) in lote.iter().filter(|(_, f)| u64::from(*f) == digital) {
+                let arquivo = &mut previa.arquivos[*indice];
+                if arquivo.referencia.is_none() {
+                    arquivo.referencia = Some(ReferenciaModrinth {
+                        origem: "curseforge".into(),
+                        versao_id: id.to_string(),
+                        url: url.into(),
+                    });
+                }
+            }
+        }
+    }
+    previa
 }
 
 pub async fn identificar_modrinth(mut previa: PreviaSocial) -> PreviaSocial {
@@ -542,8 +660,9 @@ pub async fn identificar_modrinth(mut previa: PreviaSocial) -> PreviaSocial {
             let (Some(url), Some(id)) = (remoto["url"].as_str(), versao["id"].as_str()) else {
                 continue;
             };
-            if validar_url_modrinth(url).is_ok() {
+            if validar_url_referencia(url).is_ok() {
                 arquivo.referencia = Some(ReferenciaModrinth {
+                    origem: "modrinth".into(),
                     versao_id: id.into(),
                     url: url.into(),
                 });
@@ -574,7 +693,15 @@ pub async fn restaurar_referencias(
     let cliente = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::custom(|tentativa| {
+            if tentativa.previous().len() >= 5
+                || validar_url_referencia(tentativa.url().as_str()).is_err()
+            {
+                tentativa.stop()
+            } else {
+                tentativa.follow()
+            }
+        }))
         .build()
         .map_err(|e| e.to_string())?;
     tokio::fs::create_dir_all(cache)
@@ -591,7 +718,7 @@ pub async fn restaurar_referencias(
                     return Err("Hash de referência inválido.".into());
                 }
                 let referencia = arquivo.referencia.as_ref().ok_or("Referência ausente.")?;
-                validar_url_modrinth(&referencia.url)?;
+                validar_url_referencia(&referencia.url)?;
                 let armazenado = cache.join(&arquivo.sha256);
                 let trava = trava_cache(&arquivo.sha256).await;
                 let _guarda = trava.lock().await;
@@ -602,9 +729,9 @@ pub async fn restaurar_referencias(
                         .get(&referencia.url)
                         .send()
                         .await
-                        .map_err(|_| "Falha ao baixar conteúdo Modrinth.".to_string())?;
+                        .map_err(|_| "Falha ao baixar conteúdo do modpack.".to_string())?;
                     if !resposta.status().is_success() {
-                        return Err("Conteúdo Modrinth indisponível. Tente novamente.".into());
+                        return Err("Conteúdo do modpack indisponível. Tente novamente.".into());
                     }
                     let mut fluxo = resposta.bytes_stream();
                     let mut saida = tokio::fs::File::create(&temporario.0)
@@ -625,7 +752,7 @@ pub async fn restaurar_referencias(
                     if recebido != arquivo.tamanho_bytes
                         || hash_arquivo(&temporario.0)? != arquivo.sha256
                     {
-                        return Err("Hash do conteúdo Modrinth inválido.".into());
+                        return Err("Hash do conteúdo do modpack inválido.".into());
                     }
                     if armazenado.exists() {
                         std::fs::remove_file(&armazenado).map_err(|e| e.to_string())?;
@@ -806,6 +933,7 @@ mod testes {
         let mut arquivos = previa(&instancia).unwrap().arquivos;
         let arquivo = arquivos.iter_mut().find(|a| !a.configuracao).unwrap();
         arquivo.referencia = Some(ReferenciaModrinth {
+            origem: "modrinth".into(),
             versao_id: "teste".into(),
             url: "https://cdn.modrinth.com/exemplo.jar".into(),
         });

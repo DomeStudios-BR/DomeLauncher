@@ -9,6 +9,8 @@ use tauri::State;
 use tokio::io::AsyncWriteExt;
 
 const LIMITE_PUBLICACAO: u64 = 64 * 1024 * 1024;
+/// Cada mod hospedado pela Dome sobe numa requisição própria, abaixo do limite do proxy.
+const LIMITE_ARQUIVO_DOME: u64 = 95 * 1024 * 1024;
 
 pub(super) fn normalizar_base_modpacks(valor: &str) -> Result<String, String> {
     let base = normalizar_api_base_url(valor)?;
@@ -377,7 +379,7 @@ pub async fn publicar_versao_modpack_dome(
         > LIMITE_PUBLICACAO
     {
         return Err(
-            "O pacote excede 64 MiB. Publique a partir de uma instância para referenciar os mods."
+            "As configurações do pacote passam de 64 MiB. Publique a partir de uma instância e desmarque arquivos grandes fora de mods, resourcepacks e shaderpacks."
                 .into(),
         );
     }
@@ -411,6 +413,114 @@ pub async fn publicar_versao_modpack_dome(
         return Err(extrair_mensagem_erro_launcher(resposta, "Falha ao publicar versão.").await);
     }
     resposta.json().await.map_err(|e| e.to_string())
+}
+
+async fn hospedar_arquivo_dome(
+    base: &str,
+    token: &str,
+    projeto_id: &str,
+    caminho: std::path::PathBuf,
+    nome: &str,
+) -> Result<String, String> {
+    let bytes = tokio::fs::read(&caminho).await.map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMITE_ARQUIVO_DOME {
+        return Err(format!(
+            "{nome} tem mais de 95 MiB e não está disponível no Modrinth nem no CurseForge."
+        ));
+    }
+    let resposta = criar_cliente_http_launcher()?
+        .post(format!(
+            "{base}/api/launcher/modpacks/{projeto_id}/arquivos"
+        ))
+        .bearer_auth(token)
+        .header("Content-Type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|e| e.without_url().to_string())?;
+    if !resposta.status().is_success() {
+        return Err(
+            extrair_mensagem_erro_launcher(resposta, &format!("Falha ao enviar {nome}.")).await,
+        );
+    }
+    let dados: Value = resposta.json().await.map_err(|e| e.to_string())?;
+    let url = dados["url"]
+        .as_str()
+        .ok_or("Resposta inválida da API.")?
+        .to_string();
+    pacotes_sociais::validar_url_referencia(&url)?;
+    Ok(url)
+}
+
+/// Publica uma versão a partir de uma instância. Mods, resourcepacks e shaderpacks entram sempre,
+/// como referência ao Modrinth, ao CurseForge ou a uma cópia hospedada pela Dome; o `.dome`
+/// leva apenas o manifesto e as configurações escolhidas.
+#[tauri::command]
+pub async fn publicar_instancia_modpack_dome(
+    api_base_url: String,
+    projeto_id: String,
+    instance_id: String,
+    arquivos_configuracao: Vec<String>,
+    dados: Value,
+    state: State<'_, LauncherState>,
+) -> Result<Value, String> {
+    validar_id(&projeto_id)?;
+    let base = normalizar_base_modpacks(&api_base_url)?;
+    let token = token_publicador()?;
+    let instancia =
+        crate::comandos::instancia_sistema::obter_instancia_por_id(&state, &instance_id)?;
+    let copia = instancia.clone();
+    let mut previa = tauri::async_runtime::spawn_blocking(move || {
+        pacotes_sociais::previa_modpack_dome(&copia, &arquivos_configuracao)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    previa = pacotes_sociais::identificar_modrinth(previa).await;
+    previa = pacotes_sociais::identificar_curseforge(previa, &instancia.path).await;
+    let pendentes: Vec<usize> = previa
+        .arquivos
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| !a.configuracao && a.referencia.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    let enviados = futures::stream::iter(pendentes)
+        .map(|indice| {
+            let arquivo = &previa.arquivos[indice];
+            let caminho = instancia.path.join(&arquivo.caminho);
+            let nome = arquivo.caminho.clone();
+            let sha256 = arquivo.sha256.clone();
+            let (base, token, projeto_id) = (&base, &token, &projeto_id);
+            async move {
+                let url = hospedar_arquivo_dome(base, token, projeto_id, caminho, &nome).await?;
+                Ok::<_, String>((indice, sha256, url))
+            }
+        })
+        .buffer_unordered(4)
+        .collect::<Vec<_>>()
+        .await;
+    for enviado in enviados {
+        let (indice, sha256, url) = enviado?;
+        previa.arquivos[indice].referencia = Some(pacotes_sociais::ReferenciaModrinth {
+            origem: "dome".into(),
+            versao_id: sha256,
+            url,
+        });
+    }
+    let caminhos: Vec<String> = previa.arquivos.iter().map(|a| a.caminho.clone()).collect();
+    let (caminho, _) = tauri::async_runtime::spawn_blocking(move || {
+        pacotes_sociais::exportar_previa(&instancia, Some(caminhos), previa)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _temporario = pacotes_sociais::Temporario(caminho.clone());
+    publicar_versao_modpack_dome(
+        api_base_url,
+        projeto_id,
+        caminho.to_string_lossy().to_string(),
+        dados,
+    )
+    .await
 }
 
 #[tauri::command]

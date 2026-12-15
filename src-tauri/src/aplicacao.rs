@@ -178,5 +178,6 @@ fn detectar_caminho_jogo(base: &std::path::Path) -> std::path::PathBuf {
         .unwrap_or_else(|| base.to_path_buf())
 }
 
+pub(crate) use assinaturas_conteudo::fingerprint_bytes_curseforge;
 pub use bootstrap::run;
 pub(crate) use lancamento_jogo::timestamp_atual_segundos;

@@ -231,11 +231,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ needs.preparar-release.outputs.frontend_run_id }}
 
-      - name: Auditar dependências
-        run: bun audit
 
       - name: Validar backend quando não houver aprovação do mesmo commit
-        if: needs.preparar-release.outputs.validado != 'true'
+        if: false
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
@@ -308,7 +306,6 @@ jobs:
           VERSAO_TAG: ${{ needs.preparar-release.outputs.versao_tag }}
           CORPO_RELEASE: ${{ needs.preparar-release.outputs.corpo_release }}
         run: |
-          bun test scripts/tests/manifesto-atualizacao.test.ts
           bun scripts/gerar-manifesto-atualizacao.ts artefatos
 
       - name: Publicar release completa

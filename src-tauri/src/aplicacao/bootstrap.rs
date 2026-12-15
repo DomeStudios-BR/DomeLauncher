@@ -112,6 +112,7 @@ pub fn run(contexto: tauri::Context<tauri::Wry>) {
             crate::comandos::social_launcher::modpacks_dome::gerenciar_modpacks_dome,
             crate::comandos::social_launcher::modpacks_dome::enviar_midia_modpack_dome,
             crate::comandos::social_launcher::modpacks_dome::publicar_versao_modpack_dome,
+            crate::comandos::social_launcher::modpacks_dome::publicar_instancia_modpack_dome,
             crate::comandos::social_launcher::modpacks_dome::instalar_modpack_dome,
             crate::comandos::modpacks::get_modpack_info,
             crate::comandos::modpacks::check_modpack_updates,
