@@ -103,7 +103,7 @@ pub async fn autenticar(provedor: Provedor, login: Url, retorno: Url) -> Result<
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn executar() -> anyhow::Result<()> {
-    use anyhow::{ensure, Context as _};
+    use anyhow::ensure;
     use std::io::{self, BufRead, BufReader, Read, Write};
     use tao::{
         dpi::LogicalSize,
@@ -175,6 +175,7 @@ pub fn executar() -> anyhow::Result<()> {
 
     #[cfg(target_os = "linux")]
     let webview = {
+        use anyhow::Context as _;
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         builder.build_gtk(
