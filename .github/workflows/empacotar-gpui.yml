@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   empacotar:
-    if: startsWith(github.event.head_commit.message, 'release(gpui): ')
+    if: >-
+      startsWith(github.event.head_commit.message, 'release(gpui): ')
     name: empacotar-${{ matrix.sistema }}
     strategy:
       fail-fast: false
