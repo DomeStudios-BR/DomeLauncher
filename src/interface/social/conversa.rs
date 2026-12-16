@@ -33,6 +33,7 @@ impl Launcher {
         let conversa = self.social_dome.conversa.as_ref()?;
         let perfil_id = self.social_dome.perfil_no_canal.as_deref();
         let amigo = &conversa.amigo;
+        let perfil = amigo.friend_profile_id.clone();
         let remover = amigo.clone();
         let tela = cx.weak_entity();
         let atividade = amigo
@@ -68,7 +69,16 @@ impl Launcher {
                         .gap_2p5()
                         .border_b_1()
                         .border_color(rgba(0xffffff14))
-                        .child(avatar_amigo(amigo, 32.))
+                        .child(
+                            div()
+                                .id("perfil-amigo-conversa")
+                                .cursor_pointer()
+                                .child(avatar_amigo(amigo, 32.))
+                                .on_click(cx.listener(move |t, _, _, cx| {
+                                    t.fechar_conversa(cx);
+                                    t.abrir_perfil(Some(perfil.clone()), cx);
+                                })),
+                        )
                         .child(
                             div()
                                 .min_w_0()

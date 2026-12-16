@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     botao_social,
-    componentes::{acao, icone, painel},
+    componentes::{base_acao, icone, painel},
     Launcher, Pagina,
 };
 
@@ -36,11 +36,11 @@ pub(super) mod transferencias;
 pub(super) struct PainelSocial {
     pub servico: ServicoSocial,
     pub perfil: Option<PerfilSocialLauncherApi>,
-    amigos: Option<RespostaAmigosLauncherApi>,
+    pub(super) amigos: Option<RespostaAmigosLauncherApi>,
     filtro: Entity<InputState>,
     mensagem: Entity<InputState>,
     pub(super) erro: Option<String>,
-    consultando: bool,
+    pub(super) consultando: bool,
     operando: bool,
     pub(super) conectando: bool,
     conversa: Option<Conversa>,
@@ -97,11 +97,38 @@ impl Status {
     }
 }
 
-enum Amizade {
+#[derive(Clone)]
+pub(super) enum Amizade {
     Enviar(String),
     Responder(String, &'static str),
     Cancelar(String),
     Remover(String),
+}
+
+impl Amizade {
+    // O mesmo resultado da busca e o perfil visitado devem oferecer a mesma ação.
+    pub(super) fn para_perfil(
+        lista: &RespostaAmigosLauncherApi,
+        id: &str,
+        handle: &str,
+    ) -> Option<Self> {
+        if lista.amigos.iter().any(|a| a.friend_profile_id == id)
+            || lista
+                .pendentes_enviadas
+                .iter()
+                .any(|p| p.para_perfil_id == id)
+        {
+            return None;
+        }
+        if let Some(pedido) = lista
+            .pendentes_recebidas
+            .iter()
+            .find(|p| p.de_perfil_id == id)
+        {
+            return Some(Self::Responder(pedido.id.clone(), "aceitar"));
+        }
+        Some(Self::Enviar(handle.to_owned()))
+    }
 }
 
 impl PainelSocial {
@@ -388,10 +415,16 @@ impl Launcher {
 
     pub(super) fn abrir_perfil(&mut self, perfil_id: Option<String>, cx: &mut Context<Self>) {
         self.social = false;
-        self.navegar(Pagina::Perfil(perfil_id), cx);
+        let destino = perfil_id.filter(|id| {
+            self.social_dome
+                .perfil
+                .as_ref()
+                .is_none_or(|p| p.perfil_id != *id)
+        });
+        self.navegar(Pagina::Perfil(destino), cx);
     }
 
-    fn carregar_amigos(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn carregar_amigos(&mut self, cx: &mut Context<Self>) {
         let painel = &mut self.social_dome;
         let Some(perfil) = painel.perfil_no_canal.clone() else {
             return;
@@ -468,6 +501,24 @@ impl Launcher {
     }
 
     fn alterar_amizade(&mut self, acao: Amizade, cx: &mut Context<Self>) {
+        self.executar_amizade(acao, None, cx);
+    }
+
+    pub(super) fn amizade_pelo_perfil(&mut self, acao: Amizade, cx: &mut Context<Self>) {
+        self.perfil_tela.retorno = None;
+        let sucesso = match acao {
+            Amizade::Responder(..) => "Solicitação aceita.",
+            _ => "Solicitação enviada.",
+        };
+        self.executar_amizade(acao, Some((self.perfil_tela.geracao, sucesso)), cx);
+    }
+
+    fn executar_amizade(
+        &mut self,
+        acao: Amizade,
+        origem: Option<(u64, &'static str)>,
+        cx: &mut Context<Self>,
+    ) {
         let painel = &mut self.social_dome;
         let Some(perfil) = painel.perfil_no_canal.clone() else {
             return;
@@ -507,9 +558,15 @@ impl Launcher {
                     return;
                 }
                 tela.social_dome.operando = false;
+                if let Some((_, mensagem)) =
+                    origem.filter(|(pagina, _)| *pagina == tela.perfil_tela.geracao)
+                {
+                    tela.perfil_tela.retorno = Some(resultado.clone().map(|_| mensagem));
+                }
                 match resultado {
                     Ok(()) => tela.carregar_amigos(cx),
-                    Err(erro) => tela.social_dome.erro = Some(erro),
+                    Err(erro) if origem.is_none() => tela.social_dome.erro = Some(erro),
+                    Err(_) => {}
                 }
                 cx.notify();
             });
@@ -518,7 +575,7 @@ impl Launcher {
         cx.notify();
     }
 
-    fn abrir_conversa(
+    pub(super) fn abrir_conversa(
         &mut self,
         amigo: AmigoLauncherApi,
         janela: &mut Window,
@@ -858,7 +915,7 @@ impl Launcher {
     fn social_recolhido(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let perfil = self.social_dome.perfil.as_ref();
         let avatar = perfil.and_then(|p| {
-            let fallback = super::perfil::avatar_social_url(p);
+            let fallback = self.avatar_social_url(p, true, 64);
             amigos::imagem_social(p.avatar_perfil_url.as_deref().or(fallback.as_deref()), 32.)
         });
         let conta = div()
@@ -970,7 +1027,7 @@ impl Launcher {
         if let Some(perfil) = &self.social_dome.perfil {
             let estado = self.estado_de_presenca(perfil);
             let aberto = self.social_dome.menu_status;
-            let fallback = super::perfil::avatar_social_url(perfil);
+            let fallback = self.avatar_social_url(perfil, true, 64);
             let avatar = amigos::imagem_social(
                 perfil.avatar_perfil_url.as_deref().or(fallback.as_deref()),
                 46.,
@@ -1053,7 +1110,7 @@ impl Launcher {
         let carregando = self.social_dome.conectando || self.login_em_andamento();
         cartao
             .child(
-                acao(
+                base_acao(
                     "login-social",
                     if carregando {
                         "Autenticando..."
@@ -1067,7 +1124,11 @@ impl Launcher {
                 .py_3()
                 .bg(rgb(0xffffff))
                 .text_color(rgb(0x101010))
-                .on_click(cx.listener(|tela, _, _, cx| tela.iniciar_social(cx))),
+                .hover(|d| d.bg(rgb(0xe5e5e5)))
+                .when(!carregando, |d| {
+                    d.on_click(cx.listener(|tela, _, _, cx| tela.iniciar_social(cx)))
+                })
+                .when(carregando, |d| d.cursor_default().opacity(0.7)),
             )
             .child(
                 div()
@@ -1212,6 +1273,25 @@ mod testes {
                 .map(|mensagem| mensagem.id.as_str())
                 .collect::<Vec<_>>(),
             ["1", "2"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod testes_amizade {
+    use super::*;
+    #[test]
+    fn busca_e_perfil_respeitam_a_direcao_do_pedido() {
+        let lista: RespostaAmigosLauncherApi = serde_json::from_value(serde_json::json!({
+            "pendentesRecebidas": [{"id":"pedido","dePerfilId":"a","deNome":"Ana","criadoEm":"hoje"}],
+            "pendentesEnviadas": [{"id":"outro","paraPerfilId":"b","paraNome":"Bia","criadoEm":"hoje"}]
+        })).unwrap();
+        assert!(
+            matches!(Amizade::para_perfil(&lista,"a","ana"),Some(Amizade::Responder(id,"aceitar")) if id=="pedido")
+        );
+        assert!(Amizade::para_perfil(&lista, "b", "bia").is_none());
+        assert!(
+            matches!(Amizade::para_perfil(&lista,"c","caio"),Some(Amizade::Enviar(h)) if h=="caio")
         );
     }
 }

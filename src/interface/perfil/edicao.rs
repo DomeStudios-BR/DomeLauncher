@@ -343,7 +343,7 @@ impl Launcher {
     }
 }
 
-fn instancia_publica(instancia: &Instance) -> api::InstanciaPublicaPerfilLauncherApi {
+pub(super) fn instancia_publica(instancia: &Instance) -> api::InstanciaPublicaPerfilLauncherApi {
     api::InstanciaPublicaPerfilLauncherApi {
         id: instancia.id.clone(),
         nome: instancia.name.clone(),

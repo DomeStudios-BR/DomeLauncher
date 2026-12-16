@@ -98,3 +98,10 @@ test("mantém o canal GPUI separado e informa o formato do instalador", async ()
     expect(manifesto.platforms["linux-x86_64"].url).toContain("/gpui-v0.4.1/");
     expect(manifesto.platforms["linux-x86_64-deb"]).toBeUndefined();
 });
+
+test("preserva a versão semântica e a tag da beta GPUI", async () => {
+    const pasta = await prepararArtefatos();
+    const manifesto = await gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.5.0-beta.1", "");
+    expect(manifesto.version).toBe("0.5.0-beta.1");
+    expect(manifesto.platforms["linux-x86_64"].url).toContain("/gpui-v0.5.0-beta.1/");
+});

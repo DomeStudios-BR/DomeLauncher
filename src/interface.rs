@@ -45,6 +45,7 @@ mod inicio;
 mod instancia;
 mod login;
 mod motd;
+mod novidades;
 mod perfil;
 mod presenca;
 mod projeto;
@@ -226,6 +227,7 @@ struct Launcher {
     noticias: EstadoNoticias,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     atualizacao: atualizacao::Estado,
+    novidades: Option<novidades::Novidades>,
     artigo: Option<Artigo>,
     dialogo: animacoes::Dialogo,
     importacao: biblioteca::Importacao,
@@ -321,6 +323,7 @@ impl Launcher {
             noticias: EstadoNoticias::Carregando,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             atualizacao: atualizacao::Estado::default(),
+            novidades: novidades::Novidades::carregar(),
             artigo: None,
             dialogo: Default::default(),
             importacao: Default::default(),
@@ -742,6 +745,9 @@ impl Launcher {
     }
 
     fn voltar(&mut self, _: &Voltar, _: &mut Window, cx: &mut Context<Self>) {
+        if self.novidades.is_some() {
+            return;
+        }
         if let Some(pagina) = self.anteriores.pop() {
             self.proximas
                 .push(std::mem::replace(&mut self.pagina, pagina));
@@ -751,6 +757,9 @@ impl Launcher {
     }
 
     fn avancar(&mut self, _: &Avancar, _: &mut Window, cx: &mut Context<Self>) {
+        if self.novidades.is_some() {
+            return;
+        }
         if let Some(pagina) = self.proximas.pop() {
             self.anteriores
                 .push(std::mem::replace(&mut self.pagina, pagina));
@@ -760,6 +769,9 @@ impl Launcher {
     }
 
     fn fechar_modal(&mut self, _: &FecharModal, janela: &mut Window, cx: &mut Context<Self>) {
+        if self.fechar_novidades(cx) {
+            return;
+        }
         if self.pagina == Pagina::Explorar && self.fechar_filtro_explorar(cx) {
             return;
         }
@@ -1165,6 +1177,11 @@ impl Render for Launcher {
                     })
                     .child(conteudo),
             );
+            if matches!(self.pagina, Pagina::Perfil(_)) {
+                area = area
+                    .preservar_posicao(self.perfil_tela.rolagem.clone())
+                    .rolar_ate(self.perfil_tela.destino.take());
+            }
             if self.pagina == Pagina::Inicio && self.preferencias_biblioteca.criacao > 0 {
                 area = area.acompanhar_fim(self.preferencias_biblioteca.criacao);
             }
@@ -1187,6 +1204,9 @@ impl Render for Launcher {
             .key_context("Launcher")
             .track_focus(&self.foco)
             .on_key_down(cx.listener(|t, e: &gpui::KeyDownEvent, _, cx| {
+                if t.novidades.is_some() {
+                    return;
+                }
                 if t.aviso_exportacao.is_some() && e.keystroke.key == "enter" && !e.is_held {
                     t.dispensar_exportacao(cx);
                     cx.stop_propagation();
@@ -1285,6 +1305,7 @@ impl Render for Launcher {
                             .relative()
                             .overflow_hidden()
                             .child(animacoes::pagina(&self.pagina, corpo))
+                            .children(self.abas_perfil_fixas(largura, cx))
                             .children(self.fila_busca_instancia(cx))
                             .when(
                                 self.pagina == Pagina::Inicio && self.biblioteca_fixa.get(),
@@ -1479,6 +1500,10 @@ impl Render for Launcher {
             .children(
                 self.aviso_exportado(cx)
                     .map(|el| animacoes::camada("entrada-aviso_exportado", el, 0., 8.)),
+            )
+            .children(
+                self.modal_novidades(janela, cx)
+                    .map(|el| animacoes::camada("entrada-novidades", el, 0., 22.)),
             )
     }
 }

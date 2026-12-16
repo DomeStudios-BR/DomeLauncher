@@ -58,6 +58,7 @@ pub(super) struct Area {
     eixo: Axis,
     marca_fim: Option<usize>,
     posicao: Option<ScrollHandle>,
+    destino: Option<Pixels>,
     ao_aproximar_do_fim: Option<AoAproximarDoFim>,
     indicador: Option<gpui::Rgba>,
 }
@@ -69,6 +70,7 @@ pub(super) fn suave(id: impl Into<ElementId>, conteudo: Div) -> Area {
         eixo: Axis::Vertical,
         marca_fim: None,
         posicao: None,
+        destino: None,
         ao_aproximar_do_fim: None,
         indicador: None,
     }
@@ -84,6 +86,11 @@ pub(super) fn suave_horizontal(id: impl Into<ElementId>, conteudo: Div) -> Area 
 impl Area {
     pub(super) fn com_indicador(mut self, cor: gpui::Rgba) -> Self {
         self.indicador = Some(cor);
+        self
+    }
+
+    pub(super) fn rolar_ate(mut self, destino: Option<Pixels>) -> Self {
+        self.destino = destino;
         self
     }
 
@@ -121,6 +128,21 @@ impl RenderOnce for Area {
         }
         let posicao = estado.read(app).posicao.clone();
         let eixo = self.eixo;
+        if let Some(destino) = self.destino {
+            estado.update(app, |estado, cx| {
+                estado.animacao = Some(Animacao {
+                    inicio: Instant::now(),
+                    duracao: DURACAO,
+                    origem: posicao.offset().along(eixo),
+                    destino,
+                    eixo,
+                });
+                if !estado.quadro_agendado {
+                    estado.quadro_agendado = true;
+                    proximo_quadro(cx.entity(), janela);
+                }
+            });
+        }
         let limite_fim = if self.indicador.is_some() {
             px(240.)
         } else {

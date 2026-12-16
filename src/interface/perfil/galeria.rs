@@ -8,7 +8,7 @@ use gpui::{
 
 use super::super::componentes::acao;
 use super::{
-    edicao::Edicao, imagem_publica, midia, painel, tela_edicao::opcao, Launcher, Pagina,
+    edicao::Edicao, imagem_publica, midia, tela_edicao::opcao, visual::*, Launcher, Pagina,
     PerfilSocialLauncherApi,
 };
 
@@ -63,10 +63,21 @@ impl CapturaVisivel {
                     .bottom_0()
                     .left_0()
                     .w_full()
-                    .p_3()
+                    .h(gpui::relative(0.48))
+                    .bg(gpui::linear_gradient(
+                        0.,
+                        gpui::linear_color_stop(rgba(0x000000eb), 0.),
+                        gpui::linear_color_stop(rgba(0), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(16.))
+                    .left(px(18.))
+                    .right(px(18.))
                     .flex()
                     .flex_col()
-                    .bg(rgba(0x000000b5))
                     .child(
                         div()
                             .text_xs()
@@ -78,7 +89,7 @@ impl CapturaVisivel {
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgba(0xffffff99))
+                            .text_color(rgb(0x888888))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .child(format!("{}{instante}", self.instancia)),
@@ -215,14 +226,13 @@ impl Launcher {
         };
         let pagina = galeria.pagina;
         let paginas = galeria.capturas.len().div_ceil(midia::TAMANHO_PAGINA);
-        painel().p_4().flex().flex_col().gap_3().bg(rgb(0x121212))
+        cartao()
             .child(
                 div().flex().justify_between().items_center()
                     .when(edicao.is_some(), |barra| barra.pr_10())
-                    .child(div().text_xl().font_weight(FontWeight::BOLD)
-                        .child(if expandidas { "Capturas" } else { "Capturas favoritas" }))
+                    .child(titulo("GALERIA PESSOAL","Capturas favoritas"))
                     .when(proprio, |barra| barra.child(
-                        acao("alternar-galeria-perfil", if expandidas { "Ver favoritas" } else { "Ver todas" }, "chevronDireita")
+                        self.link_perfil("alternar-galeria-perfil",if expandidas { "Ver favoritas" } else { "Ver todas" })
                             .on_click(cx.listener(|tela, _, _, cx| tela.alternar_galeria_perfil(cx))),
                     )),
             )
@@ -250,14 +260,7 @@ impl Launcher {
                 area.child(div().text_xs().child("Carregando capturas..."))
             })
             .when(visiveis.is_empty() && !galeria.carregando, |area| area.child(
-                div().min_h(px(180.)).p_6().border_1().border_color(rgba(0xffffff20)).flex().flex_col()
-                    .items_center().justify_center().gap_2().text_center()
-                    .child(div().text_sm().font_weight(FontWeight::BOLD).child("Nenhuma captura encontrada"))
-                    .child(div().text_xs().text_color(rgba(0xffffff88)).child(if proprio {
-                        "As imagens salvas na pasta screenshots das suas instâncias aparecerão aqui."
-                    } else {
-                        "Este jogador ainda não publicou capturas favoritas."
-                    })),
+                vazio("Nenhuma captura encontrada",if proprio{"As imagens salvas na pasta screenshots das suas instâncias aparecerão aqui."}else{"Este jogador ainda não publicou capturas favoritas."}).min_h(px(180.)),
             ))
             .children(mosaico(visiveis, compacto))
             .when(paginas > 1 && (expandidas || edicao.is_some()), |area| {

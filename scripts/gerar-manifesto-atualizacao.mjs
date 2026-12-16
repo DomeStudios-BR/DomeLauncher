@@ -18,7 +18,7 @@ export async function gerarManifestoAtualizacao(
     notas,
     dataPublicacao = new Date().toISOString(),
 ) {
-    const versao = /^(?:gpui-)?v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+    const versao = /^(?:gpui-)?v(\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?)$/.exec(tag)?.[1];
     if (!/^[\w.-]+\/[\w.-]+$/.test(repositorio) || !versao) {
         throw new Error("Repositório ou tag inválidos para o manifesto de atualização.");
     }

@@ -26,7 +26,13 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let imagem: Option<&'static [u8]> = match path {
             "dome.png" => Some(include_bytes!("../../assets/icons/icon.png")),
-            "perfil-banner.svg" => Some(include_bytes!("../../assets/perfil-banner.svg")),
+            "grass-block.png" => Some(include_bytes!(
+                "../../public/perfil-comunidade/assets/icons/grass-block.png"
+            )),
+            "campfire.png" => Some(include_bytes!(
+                "../../public/perfil-comunidade/assets/icons/campfire.png"
+            )),
+            "perfil-banner.png" => Some(include_bytes!("../../assets/perfil-banner.png")),
             "perfil-avatar.svg" => Some(include_bytes!("../../assets/perfil-avatar.svg")),
             _ => None,
         };

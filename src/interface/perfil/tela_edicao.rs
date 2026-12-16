@@ -8,7 +8,9 @@ use gpui_component::input::Input;
 use super::super::componentes::{acao, icone};
 use super::{
     edicao::{AlvoImagem, Edicao},
-    imagem_publica, item, painel, secao, Launcher, PerfilSocialLauncherApi,
+    imagem_publica,
+    visual::*,
+    Launcher, PerfilSocialLauncherApi,
 };
 
 impl Launcher {
@@ -26,8 +28,12 @@ impl Launcher {
         Some(
             div()
                 .absolute()
-                .bottom_2()
-                .right_2()
+                .when(matches!(alvo, AlvoImagem::Banner), |d| {
+                    d.top(px(24.)).right(px(24.))
+                })
+                .when(matches!(alvo, AlvoImagem::Avatar), |d| {
+                    d.bottom(px(-12.)).right(px(-12.))
+                })
                 .flex()
                 .gap_1()
                 .child(
@@ -56,7 +62,10 @@ impl Launcher {
     pub(super) fn barra_edicao_perfil(&self, cx: &mut Context<Self>) -> Option<Div> {
         let edicao = self.perfil_tela.edicao.as_ref()?;
         Some(
-            painel()
+            div()
+                .border_b_1()
+                .border_color(self.acento().fundo(89))
+                .bg(rgb(0x0e0e0e))
                 .p_3()
                 .flex()
                 .gap_3()
@@ -90,7 +99,7 @@ impl Launcher {
                                 ),
                         ),
                 )
-                .child(acao("descartar-apresentacao", "Cancelar", "fechar").when(
+                .child(botao("descartar-apresentacao", "Cancelar").when(
                     !edicao.salvando,
                     |botao| {
                         botao.on_click(cx.listener(|tela, _, _, cx| {
@@ -99,17 +108,14 @@ impl Launcher {
                     },
                 ))
                 .child(
-                    acao(
+                    self.primario_perfil(
                         "salvar-apresentacao",
                         if edicao.salvando {
                             "Salvando..."
                         } else {
                             "Salvar alterações"
                         },
-                        "checagem",
                     )
-                    .bg(self.acento().normal())
-                    .text_color(rgb(0x141414))
                     .when(
                         !edicao.salvando && !edicao.carregando_imagem,
                         |botao| {
@@ -140,9 +146,11 @@ impl Launcher {
                 )
         } else {
             div()
-                .mt_2()
-                .text_sm()
-                .text_color(rgba(0xffffffb3))
+                .min_h(px(42.))
+                .mb(px(19.))
+                .max_w(px(630.))
+                .line_height(px(21.))
+                .text_color(rgb(0xc7c7c3))
                 .child(dados.bio.clone())
         }
     }
@@ -161,7 +169,7 @@ impl Launcher {
                     .take(4)
                     .map(|(i, emblema)| {
                         div()
-                            .size(px(34.))
+                            .size(px(48.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -169,11 +177,11 @@ impl Launcher {
                             .border_color(if i == 0 {
                                 self.acento().normal()
                             } else {
-                                rgba(0xffffff19)
+                                rgba(0)
                             })
                             .children(
                                 imagem_publica(&emblema.imagem_url)
-                                    .map(|img| img.size(px(24.)).object_fit(ObjectFit::Contain)),
+                                    .map(|img| img.size(px(42.)).object_fit(ObjectFit::Contain)),
                             )
                             .when(imagem_publica(&emblema.imagem_url).is_none(), |emblema| {
                                 emblema.child(icone("estrela", 16.))
@@ -281,17 +289,11 @@ impl Launcher {
     pub(super) fn instancias_perfil_editaveis(
         &self,
         dados: &PerfilSocialLauncherApi,
+        compacto: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let Some(edicao) = &self.perfil_tela.edicao else {
-            return secao("Instâncias").children(dados.instancias_favoritas.iter().map(|i| {
-                item(i.nome.clone(), format!("{} · {}", i.carregador, i.versao)).children(
-                    i.icone_url
-                        .as_deref()
-                        .and_then(imagem_publica)
-                        .map(|img| img.size(px(38.)).object_fit(ObjectFit::Contain)),
-                )
-            }));
+            return self.favoritas_perfil(dados, compacto, cx);
         };
         let opcoes = dados
             .instancias_favoritas
@@ -303,7 +305,8 @@ impl Launcher {
                     .filter(|i| !dados.instancias_favoritas.iter().any(|p| p.id == i.id))
                     .map(|i| (&i.id, &i.name)),
             );
-        secao("Instâncias favoritas")
+        cartao()
+            .child(titulo("COLEÇÃO CURADA", "Instâncias favoritas"))
             .child(div().text_xs().child("Escolha até 3 instâncias"))
             .child(
                 div()

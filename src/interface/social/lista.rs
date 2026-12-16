@@ -407,14 +407,14 @@ impl Launcher {
         amigos: Option<&RespostaAmigosLauncherApi>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let enviado = amigos.is_some_and(|amigos| {
-            amigos
-                .pendentes_enviadas
-                .iter()
-                .any(|pedido| pedido.para_perfil_id == perfil.perfil_id)
-        });
-        let pode_enviar = !enviado && !self.social_dome.operando;
-        let handle = perfil.handle.clone();
+        let acao_perfil =
+            amigos.and_then(|lista| Amizade::para_perfil(lista, &perfil.perfil_id, &perfil.handle));
+        let enviado = amigos.is_some() && acao_perfil.is_none();
+        let aceitar = matches!(acao_perfil, Some(Amizade::Responder(..)));
+        let pode_enviar = acao_perfil.is_some()
+            && !self.social_dome.operacao_social_em_andamento()
+            && !self.social_dome.consultando;
+        let id = perfil.perfil_id.clone();
         let avatar = imagem_social(perfil.avatar_url.as_deref(), 32.);
         painel()
             .flex()
@@ -423,6 +423,9 @@ impl Launcher {
             .p_2p5()
             .child(
                 div()
+                    .id("abrir-perfil-encontrado")
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |t, _, _, cx| t.abrir_perfil(Some(id.clone()), cx)))
                     .size(px(32.))
                     .flex()
                     .items_center()
@@ -453,8 +456,14 @@ impl Launcher {
             .child(
                 acao(
                     "adicionar-amigo",
-                    if enviado { "Enviado" } else { "Adicionar" },
-                    "mais",
+                    if enviado {
+                        "Enviado"
+                    } else if aceitar {
+                        "Aceitar"
+                    } else {
+                        "Adicionar"
+                    },
+                    if aceitar { "checagem" } else { "mais" },
                 )
                 .px_2()
                 .py_1p5()
@@ -464,7 +473,9 @@ impl Launcher {
                         .border_color(rgba(0x34d39940))
                         .bg(rgba(0x34d39912))
                         .on_click(cx.listener(move |tela, _, _, cx| {
-                            tela.alterar_amizade(Amizade::Enviar(handle.clone()), cx)
+                            if let Some(acao) = &acao_perfil {
+                                tela.alterar_amizade(acao.clone(), cx);
+                            }
                         }))
                 })
                 .when(!pode_enviar, |botao| {

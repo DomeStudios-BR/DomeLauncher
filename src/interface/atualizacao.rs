@@ -106,7 +106,15 @@ impl Launcher {
                 },
             )?;
             let _ = enviar.send("Instalando atualização…".into());
-            oferta.install(pacote)
+            let arquivo =
+                super::novidades::Novidades::preparar(&oferta.version, oferta.body.as_deref()).ok();
+            let resultado = oferta.install(pacote);
+            if resultado.is_err() {
+                if let Some(arquivo) = arquivo {
+                    let _ = std::fs::remove_file(arquivo);
+                }
+            }
+            resultado
         });
         cx.spawn(async move |tela, cx| {
             while receber.changed().await.is_ok() {
