@@ -27,27 +27,27 @@ async function prepararArtefatos() {
 test("preserva notas e aponta cada plataforma para seu instalador assinado", async () => {
     const pasta = await prepararArtefatos();
     const notas = "Versão nova\n\nCorreções e melhorias.";
-    const manifesto = await gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "v0.4.1", notas);
+    const manifesto = await gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.4.1", notas);
     expect(manifesto.version).toBe("0.4.1");
     expect(manifesto.notes).toBe(notas);
-    expect(Object.keys(manifesto.platforms)).toHaveLength(5);
+    expect(Object.keys(manifesto.platforms)).toHaveLength(4);
     expect(manifesto.platforms["windows-x86_64"].signature).toBe("assinatura-exe");
     expect(manifesto.platforms["windows-x86_64-nsis"]).toEqual(manifesto.platforms["windows-x86_64"]);
     expect(manifesto.platforms["linux-x86_64"].url).toEndWith("Dome.Launcher_0.4.1.AppImage");
-    expect(manifesto.platforms["linux-x86_64-deb"].url).toEndWith("Dome.Launcher_0.4.1.deb");
+    expect(manifesto.platforms["linux-x86_64-appimage"]).toEqual(manifesto.platforms["linux-x86_64"]);
 });
 
 test("impede publicação quando uma plataforma está incompleta", async () => {
     const pasta = await prepararArtefatos();
     await rm(join(pasta, "AppImage", "Dome.Launcher_0.4.1.AppImage"));
-    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "v0.4.1", ""))
+    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.4.1", ""))
         .rejects.toThrow("Esperado um instalador .AppImage");
 });
 
 test("impede publicação de instalador sem assinatura", async () => {
     const pasta = await prepararArtefatos();
     await rm(join(pasta, "exe", "Dome.Launcher_0.4.1.exe.sig"));
-    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "v0.4.1", ""))
+    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.4.1", ""))
         .rejects.toThrow();
 });
 
@@ -55,11 +55,11 @@ test("rejeita assinaturas vazias e instaladores duplicados", async () => {
     const pasta = await prepararArtefatos();
     const assinatura = join(pasta, "exe", "Dome.Launcher_0.4.1.exe.sig");
     await writeFile(assinatura, "\n");
-    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "v0.4.1", ""))
+    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.4.1", ""))
         .rejects.toThrow("Assinatura vazia");
     await writeFile(assinatura, "assinatura");
     await writeFile(join(pasta, "outro.exe"), "instalador");
-    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "v0.4.1", ""))
+    await expect(gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.4.1", ""))
         .rejects.toThrow("encontrados 2");
 });
 
@@ -77,12 +77,13 @@ test("o comando normaliza os nomes enviados ao GitHub e grava o manifesto comple
         env: {
             ...process.env,
             GITHUB_REPOSITORY: "DomeStudios-BR/DomeLauncher",
-            VERSAO_TAG: "v0.4.1",
+            VERSAO_TAG: "gpui-v0.4.1",
             CORPO_RELEASE: "Novidades\nSegunda linha",
         },
     });
     expect(resultado.exitCode).toBe(0);
     const manifesto = JSON.parse(await readFile(join(pasta, "latest.json"), "utf8"));
+    expect(manifesto.platforms["windows-x86_64"].url).toContain("/gpui-v0.4.1/");
     expect(manifesto.notes).toBe("Novidades\nSegunda linha");
     expect(manifesto.platforms["windows-x86_64"].url).toEndWith("Dome.Launcher_0.4.1.exe");
     expect(await readFile(join(pasta, "exe", "Dome.Launcher_0.4.1.exe"), "utf8")).toBe("instalador");

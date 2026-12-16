@@ -10,55 +10,57 @@ permissions:
   contents: read
 
 jobs:
-  validar-windows:
-    runs-on: windows-latest
+  validar:
+    name: validar-${{ matrix.sistema }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sistema: windows
+            imagem: windows-latest
+          - sistema: linux
+            imagem: ubuntu-24.04
+    runs-on: ${{ matrix.imagem }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
       - name: Instalar NASM
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           choco install nasm --yes --no-progress
           Join-Path $env:ProgramFiles NASM | Out-File -FilePath $env:GITHUB_PATH -Append
 
-      - name: Preparar ferramentas e cache
-        uses: ./.github/actions/preparar-compilacao
-        with:
-          perfil: debug
-
-      - name: Validar launcher
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked --all-targets
-
-      - name: Validar manifesto de atualização
-        run: bun test scripts/tests/manifesto-atualizacao.test.mjs
-
-  validar-linux:
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
       - name: Instalar dependências do sistema
+        if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libvulkan-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libfontconfig1-dev libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev nasm ffmpeg
+          # Evita repositórios de terceiros pré-configurados na imagem do runner.
+          fontes=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get "${fontes[@]}" update
+          sudo apt-get "${fontes[@]}" install -y \
+            libvulkan-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libx11-xcb-dev libfontconfig1-dev libssl-dev libgtk-3-dev \
+            libwebkit2gtk-4.1-dev libasound2-dev nasm ffmpeg
 
       - name: Preparar ferramentas e cache
         uses: ./.github/actions/preparar-compilacao
         with:
           perfil: debug
 
-      - name: Validar launcher
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked --all-targets
-
-      - name: Validar manifesto de atualização
+      - name: Validar manifesto de atualização GPUI
         run: bun test scripts/tests/manifesto-atualizacao.test.mjs
+
+      - name: Conferir formatação
+        run: cargo fmt --all -- --check
+
+      - name: Executar Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Testar launcher
+        run: cargo test --locked --all-targets
+
+      - name: Compilar executável GPUI
+        run: cargo build --locked --bin dome-launcher
