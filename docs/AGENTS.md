@@ -14,7 +14,8 @@ Instruções explícitas da tarefa têm prioridade sobre este guia.
 
 ## Desenvolvimento da Dev-GPUI
 
-O executável desktop da Dev-GPUI está em `src-gpui`. Use `bun run dev` na raiz para rodá-lo.
+Execute `cargo run --locked` na raiz. Use `cargo build --release --locked` para gerar o
+executável em `target/release`. O código nativo fica em `src` e os recursos em `assets`.
 O aplicativo usa GPUI 0.2.2 e Tokio. A UI chama os serviços Rust diretamente, liga operações longas ao
 runtime Tokio e atualiza o estado na thread da janela. A pasta de dados, o formato dos arquivos de
 instância e a proteção DPAPI no Windows vêm da implementação anterior. Use uma pasta de dados isolada
@@ -22,75 +23,289 @@ via `XDG_DATA_HOME` no Linux ao testar alterações que gravam dados.
 
 No Linux, tenha Vulkan e um driver com suporte a Vulkan, Fontconfig, OpenSSL, Wayland, XCB, X11 e
 xkbcommon. A janela de autenticação usa GTK 3 e WebKitGTK 4.1 no Linux e WebView2 no Windows.
-As dependências de desenvolvimento usadas pela CI estão no workflow de validação.
+A compilação do reprodutor de vídeo requer NASM. No Linux, instale também os arquivos de
+desenvolvimento do ALSA e o FFmpeg para a decodificação alternativa. As dependências usadas pela
+CI estão no workflow de validação.
 O lockfile fixa o conjunto de dependências compatível com GPUI 0.2.2, inclusive a versão de libc que
 compila com o xattr 0.2.3, dependência transitiva do cliente HTTP do GPUI. Use `--locked` nas builds.
 
 | Caminho | Responsabilidade |
 | --- | --- |
-| `src-gpui/src/interface.rs`, `src-gpui/src/interface/` | Janela, estado de navegação, componentes e telas nativas |
-| `src-gpui/src/aplicacao/`, `src-gpui/src/comandos/` | Serviços Rust de instâncias, conteúdo, Java e rede |
-| `src-gpui/src/servicos.rs` | Eventos de operações e estado do diagnóstico de crash |
-| `src-gpui/src/launcher.rs` | Modelos, dados locais e persistência protegida |
+| `src/interface.rs`, `src/interface/` | Janela, estado de navegação, componentes e telas nativas |
+| `src/aplicacao/`, `src/comandos/` | Serviços Rust de instâncias, conteúdo, Java e rede |
+| `src/servicos.rs` | Eventos de operações e estado do diagnóstico de crash |
+| `src/launcher.rs` | Modelos, dados locais e persistência protegida |
 | `src/`, `index.html`, `scripts/verificar-*` | Interface e verificações de referência visual e funcional |
 
-A referência é o commit `d825c65` da Dev-Tauri. Confira o tamanho padrão de 1280 × 800, o mínimo de
+A referência é o commit `0f3acda` da Dev-Tauri. Confira o tamanho padrão de 1280 × 800, o mínimo de
 960 × 640, a barra lateral de 81 px, a barra superior de 68 px, o raio de 41 px, as fontes Minecraft
 e Sora e os ícones pixelados, além dos estados de carregamento, erro, vazio e seleção. Compare as duas
 janelas com os mesmos dados, escala e resolução. Capture também a abertura de modais, foco por teclado
 e os estados do painel social.
 
 O Início, a Biblioteca, a criação de instâncias, a barra de jogo, a busca no Modrinth e no CurseForge,
-as consultas de conteúdo, mundos, servidores e logs da instância e parte de Configurações já têm
-interface nativa. A área de conteúdo recebe arquivos pela seleção nativa ou por arrasto e permite
+as consultas de conteúdo, mundos, servidores e logs da instância e as seis abas de Configurações já têm
+interface nativa. A criação de instâncias mostra um ícone aleatório do catálogo original. O mesmo
+editor disponível em Projetos abre na criação e na aba Configuração de uma instância. O ícone
+gerado guarda o fundo e o símbolo no PNG para restaurar a edição em outra sessão do GPUI.
+O formulário de criação começa com Forge e a primeira versão permitida pela configuração de
+snapshots. A pesquisa filtra as versões na ordem do manifesto. Enter escolhe a primeira opção
+e Escape fecha a lista. As consultas de loader descartam respostas de uma seleção anterior.
+A criação segue em segundo plano com um cartão por tarefa. Ao concluir, o cartão desaparece
+após três segundos. Em caso de falha, a mensagem fica visível até o usuário dispensá-la.
+A área de conteúdo recebe arquivos pela seleção nativa ou por arrasto e permite
 ativar, desativar e excluir conteúdo instalado. O onboarding e o modal Microsoft usam GPUI. A janela com a página oficial do
 provedor roda em um processo auxiliar e devolve o endereço do callback por um pipe. Preserve a validação
 da origem, do caminho, do estado da tentativa e do PKCE, além do encerramento do filho quando o launcher
 fechar. As credenciais usam os arquivos protegidos do núcleo. O onboarding armazena sua conclusão
 na pasta de dados do launcher e reconhece instalações com contas ou instâncias existentes.
 
-O painel Social usa a sessão Dome para consultar amigos e conversar, aceitar ou recusar solicitações e
-enviar convites. Perfis podem ser abertos e aceitam comentários. A consulta periódica sustenta essa
-etapa da interface. A atualização em tempo real por Socket.IO, as transferências sociais, a edição
-completa do perfil, a gestão completa de conteúdo e os instaladores com
-atualização assinada ainda precisam ser portados.
+As Configurações GPUI usam o `settings.json` existente. As abas cobrem pasta de instâncias,
+snapshots, cor de destaque, Discord Rich Presence, minimização ao iniciar o jogo, RAM, argumentos
+JVM, Java, tamanho da janela do Minecraft, sincronização entre instâncias e contas. A gravação é
+assíncrona e o fechamento da janela aguarda preferências alteradas. A sincronização usa o mesmo
+serviço de criação e lançamento de instâncias. Valide comunicação com o Discord e instalação de
+Java nas plataformas de distribuição.
+
+Na aba Configuração de uma instância, Versão e Loader consulta o manifesto do Minecraft e carrega
+as versões do loader sob demanda. Alterar usa a migração do núcleo, com backup e tratamento dos
+mods incompatíveis. Desempenho grava RAM própria, resolução e argumentos JVM em `instance.json`.
+As gravações de desempenho são agrupadas durante a edição. Opções do Minecraft mostra valores de
+`options.txt`, oferece o padrão do jogo e salva somente os campos alterados. A gravação mantém
+chaves não editadas, inclusive opções de mods e atalhos. A roda do mouse ajusta o campo numérico sob o cursor em uma unidade por evento. Abaixo do mínimo, o campo volta ao padrão do jogo.
+
+O painel Social usa a sessão Dome para consultar amigos, buscar perfis por handle, enviar convites e
+responder a solicitações. A conversa flutuante acompanha o recolhimento do painel. O Socket.IO usa
+WebSocket com fallback para polling, entrega novas mensagens e dispara a atualização da lista de amigos.
+O chat envia por HTTP e mescla as mensagens com o histórico por ID. A presença acompanha o status
+escolhido no painel e o lançamento e encerramento do jogo. O launcher volta a consultar o histórico
+ao reconectar e mantém consultas periódicas enquanto o socket está indisponível.
+
+A contagem de mensagens não lidas usa `social-nao-lidas.sqlite` na pasta de dados e é restaurada por
+perfil Dome. A abertura da conversa limpa a contagem daquele amigo.
+
+Transferências pontuais de instâncias personalizadas saem do chat e aparecem na aba Pedidos. O envio
+abre a revisão de arquivos e pastas antes do aceite. O destinatário acompanha o progresso na janela,
+e o launcher recupera pedidos pendentes e pacotes prontos após reconectar ou reabrir. Envios
+interrompidos pedem nova revisão. O recebimento usa os recibos do núcleo para repetir uma confirmação
+remota sem criar cópias adicionais.
+
+Instâncias compartilhadas têm gestão no painel Social. O menu da instância na Biblioteca abre a
+revisão de publicação para amigos. Na revisão, a versão anterior define a seleção inicial e as
+diferenças exibidas. Os convites podem ser diretos ou por link, e a lista acompanha o evento
+`social:compartilhamentos:atualizar`. Quem recebe pode instalar ou atualizar uma cópia vinculada
+após revisar os arquivos e confirmar conflitos. O vínculo preserva o identificador local. A atualização
+cria um backup e a saída preserva a cópia local. URLs de convite recebidas na linha de comando
+preenchem o convite assim que a sessão social fica disponível. Com a janela aberta, outra execução
+entrega o link à mesma janela e encerra. O convite ainda exige confirmação explícita.
+
+O chat instala a versão de modpack anunciada na atividade do amigo. Modrinth e CurseForge usam
+o mesmo instalador do Explorar e criam uma instância com o sufixo `(social)`. Modpacks Dome mantêm
+o vínculo e o nome do projeto. O launcher mostra o progresso no chat e atualiza a Biblioteca ao concluir.
+
+O empacotamento GPUI declara `domelauncher://` para o instalador e para a integração do
+AppImage com o desktop. O formato Debian declara a associação no atalho instalado.
+
+O perfil próprio permite editar nome e handle, além de bio, avatar, banner, emblemas ordenados e
+favoritos de instâncias e capturas. As imagens selecionadas têm prévia local. A galeria de edição
+lê os diretórios `screenshots` das instâncias em páginas de 12. Fora da edição, Ver todas abre a
+mesma galeria local e Ver favoritas volta ao mosaico de capturas publicadas. Favoritos publicados
+em outro computador continuam selecionados até serem removidos explicitamente.
+
+As alças de edição reordenam as quatro seções conforme o arrasto cruza o centro da seção de destino.
+Os comentários ficam depois das seções. A ordem do próprio perfil é gravada em `perfil-gpui.sqlite`
+ao salvar a apresentação. Cada perfil Dome tem sua própria ordem neste dispositivo.
 
 A coleção de Favoritos GPUI usa `favoritos-gpui.sqlite` na pasta de dados. A coleção de visitante e as
 coleções autenticadas têm chaves distintas. A transferência de favoritos novos do visitante para o
 perfil é feita em uma única transação, com alterações de rede pendentes até confirmação pela DomeAPI.
 Os favoritos podem ser adicionados pelo Explorar, filtrados, movidos para grupos e removidos.
 
+Em Desempenho, use o mesmo controle de RAM global e por instância. Configure primeiro
+o máximo porque o GPUI recalcula a posição do controle ao definir o mínimo de 512 MB.
+
+Na troca de versão de conteúdo instalado, a grade tem três colunas e duas linhas por página.
+Abrir as notas pelo número da versão preserva a seleção, a página e o arquivo instalado.
+
+Na revisão da fila, mostre as dependências sob cada projeto que as exige e mantenha o
+plano de download sem duplicações. Fechar durante a consulta invalida a resposta pendente.
+
+Nas listas de conteúdo, sincronize o indicador com o mesmo ScrollHandle usado pela roda.
+Durante o arraste, acompanhe o ponteiro mesmo fora do trilho. Use a animação para teclas
+e cliques no trilho, preservando a paginação automática ao aproximar-se do fim.
+
+Na busca de conteúdo da instância, compartilhe as abas e categorias com os instalados.
+A posição e a paginação pertencem à lista de resultados, sem deslocar o cabeçalho.
+
+No conteúdo instalado, mantenha a busca, as categorias e os títulos das colunas fora da
+rolagem das linhas. Os ícones embutidos pertencem à carga da categoria de cada instância.
+
+Na aba Conteúdo, mantenha separadas as marcações manuais e as dependências derivadas.
+Selecionar todos afeta os resultados visíveis. As ações em lote incluem também os marcados
+fora do filtro e todos os mods dependentes, inclusive indiretos.
+
+Na aba Logs, mantenha a lista, o diagnóstico e o conteúdo com rolagem independente. Só exiba
+o resultado da leitura mais recente e copie o arquivo completo, preservando as quebras de linha.
+
+Na aba Servidores da instância, consulte o status sob demanda e preserve o resultado ao recarregar
+a lista. Identifique o servidor pelo endereço e pela porta, inclusive na remoção da porta padrão.
+
+Na aba Mundos, use a contagem real de bytes e o progresso da consulta atual. A exclusão
+requer confirmação e só aceita diretórios de mundos diretamente dentro de saves, com level.dat.
+
+Na seleção múltipla, exportar e mover seguem a ordem dos cliques. Remarcar uma instância
+a coloca no fim da seleção. Selecionar todas inclui itens ocultos pela busca e grupos recolhidos.
+
+A fila de exclusões recebe o progresso do serviço de instâncias, reserva cada ID uma só vez
+e processa os lotes em ordem. Uma falha interrompe o lote atual e mantém o aviso até a dispensa.
+O aviso de sucesso desaparece em cinco segundos. A exportação mostra o caminho de cada pacote
+e aguarda o fechamento do aviso antes de continuar. Nomes repetidos recebem um sufixo numérico.
+
+O menu de três pontos da barra usa a instância do gerenciador enquanto ele está aberto.
+Editar instância seleciona o nome atual. Enter salva e Escape cancela. O ícone é salvo
+separadamente no editor. Na Biblioteca, o menu de contexto mantém exportação e compartilhamento.
+
+Na barra inferior, mostre a outra partida com acesso direto ou a lista quando houver duas ou mais
+outras partidas. Ao trocar de instância, ofereça Cancelar, Iniciar junto e Encerrar e iniciar.
+Só inicie a próxima após confirmar o encerramento da anterior quando essa opção for escolhida.
+
+No Início, Volte a jogar consulta o primeiro servidor e o primeiro mundo das seis instâncias
+jogadas mais recentemente. Os cartões de instância sem mundo ou servidor vêm depois deles.
+O estado dos servidores visíveis é atualizado a cada 30 segundos enquanto o Início está aberto.
+A mensagem do servidor usa os componentes do Minecraft quando disponíveis, com cores e estilos
+herdados, códigos legados e até duas linhas visíveis.
+Um clique no cartão abre o gerenciador da instância. Jogar e Mais opções não propagam o clique
+para o cartão. Jogar nesta seção nunca deve encerrar uma partida.
+O arquivo `volte-a-jogar.json` na pasta de dados guarda a chave e a data da partida ocultada.
+Uma nova partida na mesma instância volta a habilitar o cartão.
+
 No Início, a Biblioteca reserva altura suficiente para alinhar seu cabeçalho a 24 px do topo da área
 de conteúdo. Com muitas instâncias, o cabeçalho permanece visível enquanto os cartões continuam
 rolando. As áreas roláveis GPUI usam `interface/rolagem.rs` para animar o movimento da roda do mouse.
+A Biblioteca guarda em `biblioteca.json`, na pasta de dados do launcher, o modo grade ou lista,
+a ordenação, o sentido, os grupos e o estado recolhido de cada grupo. Arrastar uma instância além do centro de
+outra ativa a ordem manual e preserva na sequência as instâncias ocultas pela busca.
+Arraste o título para reordenar grupos. Excluir um grupo mantém as instâncias em outro grupo.
+O menu de contexto do cartão ou do cabeçalho ativa a seleção múltipla. A barra permite mover,
+exportar ou excluir as instâncias. Só a exclusão das instâncias confirmada no diálogo apaga arquivos.
+O clique direito no espaço vazio permite criar um grupo ou instância, importar, atualizar a
+Biblioteca e alternar a visualização. O cartão de uma instância comum abre a troca de versão
+com o mesmo formulário de Minecraft e loader dos ajustes. Para modpacks do Modrinth e CurseForge,
+o menu oferece a troca do pacote e a publicação de análise pelo perfil social conectado.
+O campo de análise usa até 2.000 unidades UTF-16, como o campo do Tauri.
+
+A importação na Biblioteca e no primeiro acesso oferece arquivo Dome ou ZIP do CurseForge e
+perfis de outros launchers. A busca automática verifica Prism Launcher, Modrinth e CurseForge.
+O usuário pode apontar outras pastas e escolher os perfis. A cópia em lote registra o progresso
+por identificador externo, inclusive quando dois perfis têm o mesmo nome. A Biblioteca mostra
+o total importado e a primeira falha. A cópia deixa as pastas originais no lugar.
 
 Explorar consulta os catálogos Modrinth, CurseForge e Dome. Explorar e Favoritos abrem o detalhe
 na janela GPUI, com descrição, galeria, versões, changelog e conteúdo relacionado. Mods, resource
 packs e shaders permitem escolher a instância e filtram as versões pelo ambiente dela. Modpacks
 podem ser instalados como novas cópias. A instalação de Modrinth e CurseForge prepara o pacote e os
 metadados em uma pasta temporária antes de publicar a instância, preservando o fluxo de cópias e a
-reserva de nomes. A gestão de versões em instâncias instaladas, a descoberta de servidores e os
-filtros completos da busca ainda precisam ser portados.
+reserva de nomes.
+
+Na instância, Mods, Resource Packs e Shaders reaproveitam a leitura e a identificação por categoria
+até sair da tela. O duplo clique abre a pasta da categoria. Arquivos identificados por hash oferecem
+o atalho ao projeto e a troca de versão. O modal filtra pelo Minecraft e pelo loader da instância quando
+aplicável, pagina as versões compatíveis e permite ler o changelog sem mudar a seleção. A instalação
+valida os arquivos temporários antes de publicar a versão e só então relê a categoria alterada.
+
+A troca de versões de modpacks instalados está disponível pelo menu da Biblioteca e pela aba da
+origem na instância. A seleção começa na versão instalada e permite escolher um pacote que exige
+outro Minecraft ou loader. A alteração preserva o ID, o nome e os dados pessoais da instância e
+guarda um backup. Modpacks Dome pedem confirmação quando a atualização substituir arquivos
+alterados localmente.
+
+A lista de conteúdo instalado permite buscar por nome e ordenar por Nome, Ativo ou Versão.
+Na terceira posição de Versão, os itens com atualização ficam primeiro. O Modrinth sugere a
+publicação estável mais recente compatível com Minecraft e loader, com cache de seis horas em
+`atualizacoes-conteudo-v1.sqlite`. Betas e alphas aparecem na troca manual. Pelo menu do item,
+é possível atualizar uma publicação. Atualizar todos percorre as sugestões da categoria atual.
+A operação confirma a identidade do arquivo antes de substituí-lo e mantém arquivos alterados
+desde a consulta. O CurseForge continua com troca manual.
+
+Em Adicionar conteúdo, a busca da instância usa sua versão do Minecraft e, para mods,
+seu loader. Os resultados do Modrinth e CurseForge podem ser combinados. A escolha de
+uma única fonte habilita filtros de inclusão e exclusão por categoria. A busca mantém
+consulta, filtros, seleção e rolagem ao voltar da página de um projeto. Cada cartão
+permite instalar diretamente. A fila fixa permite revisar os arquivos, dependências
+e falhas da seleção antes de confirmar.
+
+A busca geral do Explorar filtra por fonte, versão de Minecraft, loader, categoria e
+ordenação. A paginação mantém o deslocamento de cada catálogo. Projetos correspondentes
+do Modrinth e CurseForge aparecem no mesmo cartão.
+
+A aba Servidores do Explorar combina os catálogos Dome e Modrinth, com busca, filtros, paginação
+e recuperação de falhas por fonte. Os cartões oferecem cópia do IP, adição à lista da instância e
+entrada no servidor com uma seleção de versões compatíveis. Para servidores com modpack, o launcher
+reutiliza uma instância parada com o mesmo projeto e a mesma versão. Se precisar instalar, grava os
+metadados da versão exigida numa nova instância antes de abrir o jogo. A aba usa a rolagem suave do
+Explorar.
 
 Projetos usa a sessão Dome para listar modpacks próprios, servidores Java e a fila de moderação.
 O editor tem cinco etapas de criação e permite salvar apresentação e descrição, preparar versões
 de uma instância elegível ou de um arquivo .dome, enviar para análise e retirar ou excluir publicações.
-A moderação envia a revisão lida da API. O editor de descrição GPUI usa Markdown com prévia e anexos.
-A edição visual completa de rich text, o gerador de ícones e a reprodução de vídeo em linha ainda
-precisam de paridade com a referência.
+A moderação envia a revisão lida da API. O editor de descrição GPUI oferece uma barra de formatação,
+edição em Markdown e prévia com imagens e vídeos. Os anexos são inseridos na posição do cursor.
+Os ícones Lucide da barra ficam em `assets/editor-lucide.json`. O alinhamento de títulos e
+parágrafos usa o atributo HTML `align` da versão Tauri e aparece na prévia e na descrição publicada.
+Em `projetos/descricao`, o editor visual usa `StyledText` e `EntityInputHandler`. O documento mantém
+o Markdown original e mapeia os bytes do texto exibido para a fonte. A seleção do sistema usa UTF-16.
+Cada linha usa seu próprio layout para calcular o cursor, o clique e a seleção. Títulos, listas,
+citações, negrito, itálico e links têm estilos durante a edição. Os marcadores de lista e citação
+ficam fora do texto selecionável e são preservados na fonte ao editar o conteúdo de um item.
+Cada anexo ocupa uma posição de objeto no texto. A cópia recupera a referência original. Alterar
+largura, alinhamento ou link grava HTML compatível com o Tauri. A largura vai de 32 a 1600 px.
+O editor interpreta tabelas Markdown GFM e mantém os separadores na fonte. Tab e Shift+Tab
+navegam entre as células. Tab na última célula cria uma linha. Mantenha os atalhos no contexto
+`TabelaDescricao` para que o foco continue no editor. Ao testar, digite uma frase com espaços
+no fim da primeira célula, avance até a última e crie uma linha. Confira o Markdown ao voltar
+da prévia. Na etapa Informações,
+Editar ícone abre o catálogo de assets/catalogoIcones.json. O modal combina fundos e símbolos, sorteia
+combinações e importa uma imagem para o projeto.
+
+O botão Reportar problema abre o formulário nativo. A prévia confirma o perfil Dome e o
+ambiente. O jogador pode escolher uma instância, conferir os logs sanitizados e desmarcar
+o envio de logs. O modal aceita anexos pelo seletor e por arrasto e mantém a mesma referência
+nas tentativas de confirmar o envio. No GPUI, as imagens e os vídeos aparecem entre os trechos de
+texto no ponto escolhido. É possível reproduzir o vídeo no formulário e desfazer a remoção de um anexo.
 
 A aba Skins renderiza os arquivos glTF clássico e slim originais na janela GPUI, com zoom, rotação
 e as animações do modelo em repouso e ao clicar. O editor usa os serviços Minecraft de cosméticos,
 salva a biblioteca em `skins-gpui.sqlite` e guarda a última prévia por UUID. As nove skins padrão são
-compartilhadas com a interface de referência. A biblioteca local da WebView ainda precisa de
-migração para a coleção GPUI. Valide envio de PNG e seleção de capa com uma conta de teste antes de
-declarar paridade nesse fluxo.
+compartilhadas com a interface de referência. Ao abrir a aba, a coleção GPUI pode importar a
+biblioteca local do Tauri do WebKitGTK no Linux ou do WebView2 no Windows. A importação preserva
+as skins e os nomes já gravados no GPUI e descarta duplicatas pelo PNG e pelo modelo. Abrir a aba
+de novo depois de remover uma skin mantém a remoção. Valide envio de PNG e seleção de capa com
+uma conta de teste antes de declarar paridade nesse fluxo.
 
-`bun run verificar` compila a interface web de referência e verifica formatação, Clippy e testes Rust
-do executável GPUI. As suítes existentes em `scripts/tests` e `scripts/testes` cobrem a lógica da
-referência web. Testes com IPC simulado exercitam a referência. Valide os fluxos nativos separadamente
-ao portar cada tela. O workflow de publicação Tauri está disponível na Dev-Tauri para builds daquela
-versão.
+Execute `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`
+e `cargo test --locked --all-targets`. Para validar o gerador de manifesto, execute
+`bun test scripts/tests/manifesto-atualizacao.test.mjs`.
+
+### Empacotamento GPUI
+
+Use Cargo Packager 0.11.8 com a configuração em `Cargo.toml`. Compile em Ubuntu 24.04
+para distribuir Debian e AppImage e no Windows para o NSIS. No Linux x86_64, o script
+`bash scripts/empacotar-gpui-linux.sh` compila o executável e prepara os dois pacotes.
+No Windows, execute `cargo build --release --locked --manifest-path Cargo.toml` e
+`cargo packager --release --manifest-path Cargo.toml --formats nsis`.
+Os instaladores saem em `target/bundle`. A janela de login no Windows requer
+o runtime WebView2.
+
+A atualização interna GPUI aceita apenas o pacote AppImage no Linux e o instalador NSIS no Windows.
+O AppImage atualiza o arquivo em uso e oferece Reiniciar depois da instalação. Os formatos sem
+atualização interna, como Debian, continuam sendo atualizados pelo instalador.
+
+O Cargo Packager recebe a chave existente por `CARGO_PACKAGER_SIGN_PRIVATE_KEY` e
+`CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`. Gere `latest.json` com
+`scripts/gerar-manifesto-atualizacao.mjs` a partir dos instaladores assinados da tag
+`gpui-vX.Y.Z`. Os artefatos da atualização usam essa tag. Ao publicar, o manifesto
+consultado pelo GPUI fica no canal `gpui-latest`. As tags `vX.Y.Z` e o manifesto do Tauri
+seguem com o contrato anterior.
 
 ## Referência da versão Tauri
 
@@ -552,7 +767,7 @@ se isso mudar, a reutilização entre plataformas deverá ser revista.
 
 O workflow valida a sincronização das 3 versões, cria e envia a tag remota caso ainda não exista e compila
 Windows e Linux em paralelo. Os instaladores NSIS, `.deb` e `.AppImage` e suas assinaturas são transferidos
-como artefatos para uma etapa única de publicação. `scripts/gerar-manifesto-atualizacao.ts` exige os três
+como artefatos para uma etapa única de publicação. `scripts/gerar-manifesto-atualizacao.mjs` exige os três
 instaladores assinados e preserva as notas do commit no `latest.json`. Os arquivos `.sig` ficam nos artefatos
 internos da CI, e somente os instaladores e o manifesto são publicados como downloads. Uma release nova permanece
 como rascunho até todos os uploads terminarem. Chaves de assinatura pertencem aos secrets da CI.

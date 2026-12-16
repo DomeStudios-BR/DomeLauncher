@@ -44,15 +44,14 @@ runs:
           with:
               version: v0.18.0
 
-        - name: Restaurar pacotes Bun e Cargo
+        - name: Restaurar pacotes Cargo
           uses: actions/cache@v4
           with:
               path: |
-                  ~/.bun/install/cache
                   ~/.cargo/registry/index
                   ~/.cargo/registry/cache
                   ~/.cargo/git/db
-              key: dependencias-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'src-gpui/Cargo.lock') }}
+              key: dependencias-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
               restore-keys: |
                   dependencias-v1-${{ runner.os }}-
 
@@ -60,11 +59,11 @@ runs:
           uses: actions/cache@v4
           with:
               path: |
-                  src-gpui/target/${{ inputs.perfil }}
-                  !src-gpui/target/${{ inputs.perfil }}/bundle
-                  !src-gpui/target/${{ inputs.perfil }}/incremental
+                  target/${{ inputs.perfil }}
+                  !target/${{ inputs.perfil }}/bundle
+                  !target/${{ inputs.perfil }}/incremental
               key: >-
                   rust-v2-${{ runner.os }}-${{ runner.arch }}-1.99.0-${{ inputs.perfil }}-${{
-                  hashFiles('src-gpui/Cargo.lock', 'src-gpui/Cargo.toml') }}-${{ steps.origem.outputs.commit }}
+                  hashFiles('Cargo.lock', 'Cargo.toml') }}-${{ steps.origem.outputs.commit }}
               restore-keys: |
                   rust-v2-${{ runner.os }}-${{ runner.arch }}-1.99.0-${{ inputs.perfil }}-

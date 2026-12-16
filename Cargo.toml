@@ -1,0 +1,104 @@
+[package]
+name = "dome-launcher"
+version = "0.4.6"
+description = "Launcher desktop da Dome Studios para Minecraft"
+authors = ["Dome Studios"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+indexmap = "=2.13.0"
+tempfile = "=3.24.0"
+gpui = "=0.2.2"
+alhazen-gpui = { version = "=0.7.3", default-features = false, features = ["native", "native-aac", "audio-output", "http", "ffmpeg-cli", "media-foundation", "vaapi"] }
+gpui-component = { version = "=0.5.1", default-features = false }
+glam = "0.30"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+png = "=0.18.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "multipart", "stream", "gzip", "brotli"] }
+scraper = "0.24"
+regex = "=1.12.2"
+markdown = "1.0"
+unicode-segmentation = "1.12"
+tokio = { version = "1.49.0", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+url = "2.5.8"
+anyhow = "1.0.100"
+directories = "6.0.0"
+open = "5.3.3"
+urlencoding = "2.1.3"
+zip = "2.2.2"
+flate2 = "1"
+tar = "0.4"
+toml = "0.8.23"
+json5 = "0.4.1"
+sha2 = "0.10.9"
+sha1 = "0.10"
+base64 = "0.22.1"
+rand = "0.8.5"
+rust-embed = { version = "=8.14.0", features = ["debug-embed"] }
+local-ip-address = "0.6.8"
+p256 = { version = "0.13.2", features = ["ecdsa", "pem"] }
+chrono = { version = "0.4.42", features = ["serde"] }
+uuid = { version = "1.19.0", features = ["v4", "serde"] }
+sysinfo = "0.30.5"
+futures = "0.3"
+quartz_nbt = { version = "0.2.9", features = ["serde"] }
+hickory-resolver = "0.24.4"
+discord-rich-presence = "0.2.5"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+rust_socketio = { version = "=0.6.0", features = ["async"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+tao = "=0.35.3"
+wry = { version = "=0.55.1", default-features = false, features = ["os-webview"] }
+cargo-packager-updater = { version = "=0.2.3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+rusty-leveldb = "=4.0.2"
+
+[dev-dependencies]
+rusty-leveldb = "=4.0.2"
+
+[package.metadata.packager]
+productName = "Dome Launcher"
+identifier = "com.dome.launcher"
+publisher = "Dome Studios"
+description = "Launcher de Minecraft da Dome Studios."
+category = "Game"
+outDir = "target/bundle"
+icons = ["assets/icons/32x32.png", "assets/icons/128x128.png", "assets/icons/128x128@2x.png", "assets/icons/icon.ico"]
+
+[[package.metadata.packager.binaries]]
+path = "dome-launcher"
+main = true
+
+[[package.metadata.packager.deepLinkProtocols]]
+schemes = ["domelauncher"]
+
+[package.metadata.packager.deb]
+depends = [
+    "libwebkit2gtk-4.1-0",
+    "libgtk-3-0t64 | libgtk-3-0",
+    "libvulkan1",
+    "libfontconfig1",
+    "libxkbcommon-x11-0",
+    "liblzma5",
+    "libbz2-1.0",
+    "libssl3t64 | libssl3",
+    "libasound2t64 | libasound2",
+    "ffmpeg",
+    "xdg-utils",
+]
+
+[package.metadata.packager.appimage]
+bins = ["/usr/bin/ffmpeg"]
+excludedLibs = ["libwayland-client.so*"]
+
+[package.metadata.packager.nsis]
+installerIcon = "assets/icons/icon.ico"

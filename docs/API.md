@@ -1,6 +1,6 @@
 # Comunicação do DomeLauncher com a API
 
-Na Dev-GPUI, os serviços Rust ficam em `src-gpui/src` e os fluxos portados os chamam diretamente.
+Na Dev-GPUI, os serviços Rust ficam em `src` e os fluxos portados os chamam diretamente.
 Os contratos HTTP descritos aqui continuam aplicáveis. As referências a `invoke`, WebView, CSP e
 `src-tauri/` descrevem o fluxo do aplicativo na Dev-Tauri, usado como referência de comportamento.
 
@@ -26,6 +26,7 @@ A interface sanitiza e mostra esses trechos antes do envio, reservando espaço p
 e `anexos`, com identificador e tipo de mídia. URLs de anexos são geradas pela API, não aceitas do cliente.
 Logs desmarcados são enviados como `null`. A API resolve a identidade pelo perfil autenticado e reaplica os filtros.
 O retorno confirmado é `{ numero, url }`, apontando para `https://github.com/DomeStudios-BR/DomeLauncher/issues/`.
+A interface nativa coleta em memória a inicialização e os erros apresentados pelo launcher.
 A confirmação no modal mostra apenas o sucesso e o botão Fechar, sem link da issue.
 O corpo publicado usa texto normal para a descrição, uma tabela de diagnóstico e logs recolhidos em detalhes.
 A referência técnica do envio permanece em um comentário HTML para apoiar a deduplicação sem poluir a leitura.
@@ -143,15 +144,12 @@ Contrato conferido no código em 12/09/2026, incluindo as rotas do checkout loca
 `DomeAPI/src/routes/social/`. Isso não comprova a revisão implantada em produção.
 A pasta irmã DomeAPI não é necessária para compilar o launcher.
 
-- [Configuração do build](../vite.config.ts) e [configuração social](../src/lib/configuracaoSocial.ts).
-- [OAuth Discord](../src-tauri/src/discord_social.rs).
-- [Cliente HTTP e contratos Rust](../src-tauri/src/comandos/social_launcher.rs).
-- [Interface e Socket.IO](../src/components/SocialSidebar.tsx).
-- [Tipos sociais](../src/components/social/tiposSocial.ts) e [persistência](../src-tauri/src/launcher.rs).
-- [Registro de comandos](../src-tauri/src/aplicacao/bootstrap.rs).
+- [OAuth Discord](../src/discord_social.rs).
+- [Cliente HTTP e contratos Rust](../src/comandos/social_launcher.rs).
+- [Interface social](../src/interface/social.rs) e [conexão em tempo real](../src/social_tempo_real.rs).
+- [Persistência](../src/launcher.rs).
 
-HTTP segue `React → invoke Tauri → reqwest/Rust → DomeAPI → JSON → React`.
-Presença e notificações seguem `React → socket.io-client → DomeAPI` diretamente.
+O GPUI chama os serviços Rust diretamente. As requisições HTTP usam reqwest e as notificações usam Socket.IO.
 Pacotes de instâncias passam por HTTP no Rust; Socket.IO transporta pedidos, estados e tokens.
 
 A tela de perfil próprio reutiliza `GET /api/launcher/social/profile/me` e `GET /api/launcher/friends`.
@@ -206,7 +204,7 @@ A interface reaproveita a lista ao alternar abas; importações e novas leituras
 O ID exato seleciona a versão instalada mesmo
 quando o JAR foi renomeado. Reconhecer um arquivo CurseForge sem download não libera sua distribuição:
 a troca mantém o filtro de Minecraft/loader e informa quando a plataforma não disponibiliza download.
-`cargo test --manifest-path src-tauri/Cargo.toml identificacao_mods` usa arquivos e HTTP locais;
+`cargo test --locked identificacao_mods` usa arquivos e HTTP locais;
 `bun run verificar:conteudo-instancia` usa IPC simulado. Essas verificações não substituem consultas reais
 às plataformas e a troca de versão na janela nativa.
 O teste opcional `consulta_remota_mods_externos` lê a pasta indicada por `DOME_TESTE_INSTANCIA`, sem alterar
@@ -369,8 +367,10 @@ O normalizador de `discord_social.rs` é menos restritivo e aceita prefixo HTTP 
 | `POST /auth/discord/exchange` | `login_discord_social` | `{ code, codeVerifier, redirectUri }` → sessão completa |
 | `POST /auth/refresh` | `refresh_launcher_social_session` | `{ refreshToken }` → `{ accessToken, expiraEm }` |
 | `POST /auth/logout` | `logout_launcher_social` | Sem corpo; retorno IPC `void` após sucesso HTTP |
-| `GET /social/profile/me` | `get_launcher_social_profile` | Perfil direto, sem envelope `perfil` |
+| `GET /social/profile/me` | `get_launcher_social_profile` | `{ perfil }` |
 | `PATCH /social/profile/me` | `save_launcher_social_profile` | `{ nomeSocial?, handle?, contaMinecraftPrincipalUuid? }` → `{ sucesso?, perfil? }` |
+| `POST /social/profile/me/media` | usado por `save_launcher_profile_presentation` | PNG, JPEG ou WebP binário, até 12 MiB → `{ imagemUrl }` |
+| `PUT /social/profile/me/presentation` | `save_launcher_profile_presentation` | Avatar, banner, até três capturas, emblemas ordenados, bio, instâncias recentes e favoritas → `{ perfil }` |
 | `GET /social/profile/me/comments` | `get_launcher_profile_comments` | `{ comentarios }`, do mais recente ao mais antigo, com nome e avatar atuais do autor |
 | `POST /social/profile/me/comments` | `post_launcher_profile_comment` | `{ conteudo }` → comentário criado com a identidade real do autor |
 | `DELETE /social/profile/me/comments/:id` | `delete_launcher_profile_comment` | Exclusão autenticada pelo autor do comentário ou dono do perfil |
@@ -758,9 +758,7 @@ ao plano. Cada arquivo informa `selecoes`, com as chaves dos projetos que precis
 A fila permite instalar os itens disponíveis e exibe os motivos dos pendentes. Durante o download,
 falhas deixam pendentes somente o projeto e os requerentes da dependência que falhou; os independentes
 continuam. Somente seleções concluídas saem da fila. Rever a fila consulta novamente os pendentes.
-`bun test scripts/tests/fila-instalacao.test.ts` e `bun run verificar:conteudo-instancia` cobrem
-continuação após falhas, dependências compartilhadas e nova tentativa, com IPC simulado na interface.
-O teste remoto opcional `cargo test --manifest-path src-tauri/Cargo.toml consulta_remota_fenestra_e_geckolib -- --ignored`
+O teste remoto opcional `cargo test --locked consulta_remota_fenestra_e_geckolib -- --ignored`
 confere listagem, resolução por projeto/arquivo e migração do Fenestra, além da resolução da GeckoLib para Forge 1.20.1.
 Versões exatas de arquivos CurseForge são resolvidas pelo comando
 `obter_versao_projeto_curseforge`; isso permite selecionar inclusive uma versão social que já saiu da primeira
@@ -796,7 +794,7 @@ não se infere a origem pelo nome. O vínculo do banco atual vem de `instance_li
 `bun run verificar:projetos-modpacks` verifica a interface com IPC simulado nas três fontes e guarda capturas
 em `output/verificacao-projetos`. Testes Rust exercitam publicação local, backup, remoção de mods, falha de download
 e travessia de caminho; não substituem instalar um pacote remoto e abrir Minecraft na janela nativa.
-O teste opcional `cargo test --manifest-path src-tauri/Cargo.toml consulta_remota_mods_modpacks_e_dependencias -- --ignored --nocapture`
+O teste opcional `cargo test --locked consulta_remota_mods_modpacks_e_dependencias -- --ignored --nocapture`
 consulta manifestos reais de Fabulously Optimized/Modrinth e RLCraft/CurseForge e dependências obrigatórias de
 Iris e Waystones. Essa consulta remota passou; não modifica instâncias nem inicia Minecraft.
 Discord Rich Presence em `comandos/presenca_discord.rs` também é distinto do social da DomeAPI.
