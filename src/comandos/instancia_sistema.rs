@@ -123,6 +123,49 @@ pub(crate) fn nome_arquivo_valido_log(nome: &str) -> bool {
 
 // ===== FUNÇÕES DE MONITORAMENTO DO MINECRAFT =====
 
+// A consulta periódica só precisa de argumentos e diretório dos processos Java.
+// No Linux, enumerar tudo pelo sysinfo também percorre as threads de cada processo.
+fn consultar_processos_java() -> Result<sysinfo::System, String> {
+    use sysinfo::{ProcessRefreshKind, System, UpdateKind};
+
+    #[cfg(target_os = "linux")]
+    let (mut system, processos_java_ids) = {
+        let entradas = std::fs::read_dir("/proc").map_err(|erro| erro.to_string())?;
+        let ids = entradas
+            .flatten()
+            .filter_map(|entrada| {
+                let pid = entrada.file_name().to_str()?.parse::<u32>().ok()?;
+                let nome = std::fs::read_to_string(entrada.path().join("comm")).ok()?;
+                nome.to_ascii_lowercase()
+                    .contains("java")
+                    .then_some(sysinfo::Pid::from_u32(pid))
+            })
+            .collect::<Vec<_>>();
+        (System::new(), ids)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (mut system, processos_java_ids) = {
+        let system = System::new_with_specifics(
+            sysinfo::RefreshKind::new().with_processes(ProcessRefreshKind::new()),
+        );
+        let ids = system
+            .processes()
+            .values()
+            .filter(|p| p.name().to_ascii_lowercase().contains("java"))
+            .map(|p| p.pid())
+            .collect::<Vec<_>>();
+        (system, ids)
+    };
+    let detalhes_processo = ProcessRefreshKind::new()
+        .with_cmd(UpdateKind::Always)
+        .with_cwd(UpdateKind::Always);
+    for pid in processos_java_ids {
+        system.refresh_process_specifics(pid, detalhes_processo);
+    }
+
+    Ok(system)
+}
+
 fn obter_mapa_instancias_em_execucao(
     state: &LauncherState,
     ids_instancia: &[String],
@@ -132,23 +175,7 @@ fn obter_mapa_instancias_em_execucao(
         return Ok(resultados);
     }
 
-    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
-
-    let mut system =
-        System::new_with_specifics(RefreshKind::new().with_processes(ProcessRefreshKind::new()));
-    let processos_java_ids = system
-        .processes()
-        .values()
-        .filter(|processo| processo.name().to_lowercase().contains("java"))
-        .map(|processo| processo.pid())
-        .collect::<Vec<_>>();
-    let detalhes_processo = ProcessRefreshKind::new()
-        .with_cmd(UpdateKind::Always)
-        .with_cwd(UpdateKind::Always);
-    for pid in processos_java_ids {
-        system.refresh_process_specifics(pid, detalhes_processo);
-    }
-
+    let system = consultar_processos_java()?;
     let processos_java = system
         .processes()
         .values()
@@ -1060,6 +1087,28 @@ pub fn abrir_pasta_mundo(
 #[cfg(test)]
 mod testes {
     use super::{extrair_texto_descricao_mc, identificador_instancia_valido, processo_corresponde};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn monitor_detecta_java_pela_pasta_e_ignora_processos_comuns() {
+        let pasta = tempfile::tempdir().unwrap();
+        let java = pasta.path().join("java");
+        std::fs::copy("/bin/sleep", &java).unwrap();
+        let mut filho = std::process::Command::new(java)
+            .current_dir(pasta.path())
+            .arg("10")
+            .spawn()
+            .unwrap();
+        let sistema = super::consultar_processos_java();
+        let _ = filho.kill();
+        filho.wait().unwrap();
+        let sistema = sistema.unwrap();
+        let processo = sistema.process(sysinfo::Pid::from_u32(filho.id())).unwrap();
+        assert_eq!(processo.cwd(), Some(pasta.path()));
+        assert!(sistema
+            .process(sysinfo::Pid::from_u32(std::process::id()))
+            .is_none());
+    }
 
     #[test]
     fn exclusao_aceita_apenas_pasta_de_mundo_da_instancia() {

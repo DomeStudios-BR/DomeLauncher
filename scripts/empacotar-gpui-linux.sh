@@ -21,5 +21,16 @@ fi
 chmod 755 "$apprun"
 umask 022
 
-cargo build --release --locked
-NO_STRIP=1 cargo packager --release --formats deb,appimage
+cargo build --release --locked --features oauth-externo
+# Apenas os pacotes Linux levam o WebKit em um executável separado.
+config=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
+import json, sys
+metadata = json.load(sys.stdin)
+pkg = next(p for p in metadata["packages"] if p["name"] == "dome-launcher")
+config = pkg["metadata"]["packager"]
+config.update(name=pkg["name"], version=pkg["version"], authors=pkg["authors"],
+              binariesDir=metadata["target_directory"] + "/release")
+config["binaries"].append({"path": "dome-oauth", "main": False})
+print(json.dumps(config))
+')
+NO_STRIP=1 cargo packager --release --config "$config" --formats deb,appimage

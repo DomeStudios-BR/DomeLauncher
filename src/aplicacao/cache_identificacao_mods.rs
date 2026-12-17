@@ -141,14 +141,16 @@ pub(super) fn preparar(
                 hash
             }
             None => {
-                let bytes = std::fs::read(&caminho)
+                let mut sha512 = Sha512::new();
+                std::fs::File::open(&caminho)
+                    .and_then(|mut arquivo| std::io::copy(&mut arquivo, &mut sha512))
                     .map_err(|erro| format!("Erro ao ler {nome}: {erro}"))?;
                 if EstadoArquivo::ler(&caminho)? != estado {
                     return Err(format!(
                         "O arquivo {nome} mudou durante a identificação. Tente novamente."
                     ));
                 }
-                let hash = format!("{:x}", Sha512::digest(&bytes));
+                let hash = format!("{:x}", sha512.finalize());
                 cache.arquivos.insert(
                     chave.clone(),
                     ArquivoCache {

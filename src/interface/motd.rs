@@ -122,7 +122,7 @@ impl Mensagem {
             return;
         }
         let inicio = self.texto.len();
-        self.texto.push_str(s);
+        self.texto.push_str(&super::componentes::texto_externo(s));
         self.estilos
             .push((inicio..self.texto.len(), estilo.destaque()));
     }

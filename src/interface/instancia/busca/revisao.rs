@@ -132,7 +132,7 @@ impl Launcher {
             let mut fila = futures::stream::iter(urls)
                 .map(|url| {
                     runtime.spawn(async move {
-                        let imagem = assets::baixar_imagem(&url).await;
+                        let imagem = assets::baixar_miniatura(&url, 192).await;
                         (url, imagem)
                     })
                 })

@@ -21,6 +21,9 @@ pub(crate) use aplicacao::{
 };
 
 fn main() -> std::process::ExitCode {
+    #[cfg(all(target_os = "linux", feature = "oauth-externo"))]
+    let resultado = interface::executar();
+    #[cfg(not(all(target_os = "linux", feature = "oauth-externo")))]
     let resultado =
         if std::env::args_os().nth(1).as_deref() == Some(janela_oauth::ARGUMENTO.as_ref()) {
             janela_oauth::executar()

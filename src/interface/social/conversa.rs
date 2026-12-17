@@ -89,7 +89,12 @@ impl Launcher {
                                         .text_xs()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgba(0xffffffe6))
-                                        .child(amigo.nome.clone()),
+                                        .child(super::nomes::nome_social(
+                                            &amigo.nome,
+                                            cx,
+                                            FontWeight::BOLD,
+                                            rgba(0xffffffe6),
+                                        )),
                                 )
                                 .child(
                                     div()

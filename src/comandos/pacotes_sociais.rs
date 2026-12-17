@@ -558,7 +558,7 @@ pub async fn identificar_curseforge(mut previa: PreviaSocial, raiz: &Path) -> Pr
             .into_iter()
             .map(|(i, caminho)| {
                 std::fs::read(caminho)
-                    .map(|bytes| (i, crate::aplicacao::fingerprint_bytes_curseforge(&bytes)))
+                    .map(|bytes| (i, crate::aplicacao::fingerprint_bytes_curseforge(bytes)))
                     .map_err(|e| e.to_string())
             })
             .collect::<Result<Vec<_>, String>>()

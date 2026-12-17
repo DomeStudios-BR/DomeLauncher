@@ -63,7 +63,10 @@ pub async fn autenticar(provedor: Provedor, login: Url, retorno: Url) -> Result<
     };
     let mut mensagem = serde_json::to_vec(&pedido).map_err(|_| processo())?;
     mensagem.push(b'\n');
-    let mut filho = Command::new(std::env::current_exe().map_err(|_| processo())?)
+    let executavel = std::env::current_exe().map_err(|_| processo())?;
+    #[cfg(all(target_os = "linux", feature = "oauth-externo"))]
+    let executavel = executavel.with_file_name("dome-oauth");
+    let mut filho = Command::new(executavel)
         .arg(ARGUMENTO)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

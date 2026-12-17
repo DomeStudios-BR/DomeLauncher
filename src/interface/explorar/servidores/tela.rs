@@ -1,10 +1,11 @@
-use std::{sync::Arc, time::Duration};
+use super::super::entrada;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, rgb, rgba, Animation, AnimationExt, Context, Div, ElementId, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Pixels,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage,
+    div, img, px, rgb, rgba, Context, Div, ElementId, Focusable, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledImage,
 };
 use gpui_component::{input::Input, select::Select, Icon};
 
@@ -18,6 +19,7 @@ impl Launcher {
     pub(in crate::interface::explorar) fn render_servidores(
         &self,
         largura: Pixels,
+        janela: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let estado = &self.explorar.servidores;
@@ -28,16 +30,12 @@ impl Launcher {
         } else {
             1
         };
+        let tempo = estado.entrada.quadro();
         let resultado = match &estado.resultado {
-            None => div().child(
-                grade((0..6).map(|_| cartao_esqueleto()).collect(), colunas).with_animation(
-                    "servidores-carregando",
-                    Animation::new(Duration::from_secs(2)).repeat(),
-                    |grade, progresso| {
-                        grade.opacity(1. - 0.35 * (progresso * std::f32::consts::PI).sin())
-                    },
-                ),
-            ),
+            None => div().child(entrada::pulsar(grade(
+                (0..6).map(|_| cartao_esqueleto()).collect(),
+                colunas,
+            ))),
             Some(Err(erro)) => painel()
                 .bg(rgb(0x171717))
                 .p_4()
@@ -82,7 +80,8 @@ impl Launcher {
                     resultado
                         .servidores
                         .iter()
-                        .map(|s| self.cartao_servidor(s, cx))
+                        .enumerate()
+                        .map(|(i, s)| entrada::subir(self.cartao_servidor(s, cx), tempo, i, janela))
                         .collect(),
                     colunas,
                 ))

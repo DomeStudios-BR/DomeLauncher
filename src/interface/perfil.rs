@@ -121,6 +121,7 @@ impl Launcher {
         self.perfil_tela.versao_edicao += 1;
         self.perfil_tela.edicao = None;
         self.perfil_tela.erro_edicao = None;
+        self.perfil_tela.galeria.liberar_exceto(&[], cx);
         self.perfil_tela.galeria = galeria::Galeria::default();
         let geracao = self.perfil_tela.geracao;
         let Pagina::Perfil(destino) = self.pagina.clone() else {

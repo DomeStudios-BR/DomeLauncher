@@ -71,7 +71,7 @@ struct Simbolo<'a> {
 impl Simbolo<'_> {
     fn previa(&self) -> Option<Arc<Image>> {
         self.previa
-            .get_or_init(|| assets::formato_imagem(Arquivos::get(self.arquivo)?.data.into_owned()))
+            .get_or_init(|| assets::formato_imagem(assets::simbolo(self.arquivo)?.to_vec()))
             .clone()
     }
 }
@@ -786,7 +786,13 @@ mod testes {
     #[test]
     fn carrega_os_simbolos_originais_e_exporta_icones_no_formato_da_api() {
         for simbolo in &CATALOGO.simbolos {
-            assert!(simbolo.previa().is_some(), "{}", simbolo.arquivo);
+            let previa = simbolo.previa().unwrap();
+            let tamanho = image::ImageReader::new(Cursor::new(&previa.bytes))
+                .with_guessed_format()
+                .unwrap()
+                .into_dimensions()
+                .unwrap();
+            assert_eq!(tamanho, (192, 192), "{}", simbolo.arquivo);
         }
         let padrao = Combinacao::default();
         let png = padrao.exportar().unwrap();

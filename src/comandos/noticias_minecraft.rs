@@ -476,6 +476,27 @@ async fn baixar_noticias_do_espelho(
     Ok(noticias)
 }
 
+// Para os cartões bastam os metadados. O corpo só é lido ao abrir o artigo.
+async fn ler_cabecalho(mut resposta: reqwest::Response) -> reqwest::Result<String> {
+    const LIMITE: usize = 512 * 1024;
+    let mut bytes = Vec::new();
+    while let Some(parte) = resposta.chunk().await? {
+        let inicio = bytes.len().saturating_sub(6);
+        bytes.extend_from_slice(&parte[..parte.len().min(LIMITE - bytes.len())]);
+        if bytes.len() == LIMITE
+            || bytes[inicio..]
+                .windows(7)
+                .any(|w| w.eq_ignore_ascii_case(b"</head>"))
+        {
+            break;
+        }
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(html) => html,
+        Err(erro) => String::from_utf8_lossy(erro.as_bytes()).into_owned(),
+    })
+}
+
 async fn montar_noticia_minecraft(
     client: &reqwest::Client,
     url: String,
@@ -494,7 +515,7 @@ async fn montar_noticia_minecraft(
         .await
     {
         if resposta.status().is_success() {
-            if let Ok(html) = resposta.text().await {
+            if let Ok(html) = ler_cabecalho(resposta).await {
                 if let Some(titulo_og) = extrair_primeiro_meta(
                     &html,
                     &[("property", "og:title"), ("name", "twitter:title")],
@@ -542,7 +563,62 @@ async fn montar_noticia_minecraft(
     }
 }
 
-async fn baixar_sitemap_minecraft(client: &reqwest::Client) -> Result<String, String> {
+// Guarde só as URLs mais recentes e a entrada ainda incompleta entre pacotes.
+#[derive(Default)]
+struct ArtigosSitemap {
+    parcial: Vec<u8>,
+    recentes: Vec<(String, String)>,
+}
+
+impl ArtigosSitemap {
+    fn receber(&mut self, bytes: &[u8], maximo: usize) -> Result<(), String> {
+        for fragmento in bytes.split_inclusive(|&b| b == b'>') {
+            if self.parcial.len() + fragmento.len() > 256 * 1024 {
+                return Err("Entrada de sitemap grande demais.".into());
+            }
+            self.parcial.extend_from_slice(fragmento);
+            if !self.parcial.ends_with(b"</url>") {
+                continue;
+            }
+            if let Ok(xml) = std::str::from_utf8(&self.parcial) {
+                if let Some((_, bloco)) = xml.rsplit_once("<url>") {
+                    if let Some(loc) =
+                        extrair_tag_xml(bloco, "loc").filter(|url| url.contains("/en-us/article/"))
+                    {
+                        if let Some(data) = extrair_tag_xml(bloco, "lastmod") {
+                            let pos = self.recentes.partition_point(|(_, d)| d >= &data);
+                            if pos < maximo {
+                                self.recentes.insert(pos, (loc, data));
+                                self.recentes.truncate(maximo);
+                            }
+                        }
+                    }
+                }
+            }
+            self.parcial.clear();
+        }
+        Ok(())
+    }
+}
+
+async fn ler_sitemap(
+    mut resposta: reqwest::Response,
+    maximo: usize,
+) -> Result<Vec<(String, String)>, String> {
+    let mut artigos = ArtigosSitemap::default();
+    while let Some(parte) = resposta.chunk().await.map_err(|e| e.to_string())? {
+        artigos.receber(&parte, maximo)?;
+    }
+    if artigos.recentes.is_empty() {
+        return Err("Nenhuma notícia encontrada no sitemap do Minecraft.".into());
+    }
+    Ok(artigos.recentes)
+}
+
+async fn baixar_sitemap_minecraft(
+    client: &reqwest::Client,
+    maximo: usize,
+) -> Result<Vec<(String, String)>, String> {
     let urls = [
         MINECRAFT_SITEMAP_URL,
         "https://www.minecraft.net/en-us/sitemap.xml",
@@ -561,7 +637,7 @@ async fn baixar_sitemap_minecraft(client: &reqwest::Client) -> Result<String, St
                     continue;
                 }
 
-                match resposta.text().await {
+                match ler_sitemap(resposta, maximo).await {
                     Ok(conteudo) => return Ok(conteudo),
                     Err(erro) => {
                         erros.push(format!("{} falhou ao ler body: {}", url, erro));
@@ -596,7 +672,7 @@ pub async fn get_minecraft_news(limit: Option<u32>) -> Result<Vec<NoticiaMinecra
         .build()
         .map_err(|e| format!("Erro ao criar cliente HTTP: {}", e))?;
 
-    let sitemap = match baixar_sitemap_minecraft(&client).await {
+    let candidatos = match baixar_sitemap_minecraft(&client, limite * 3).await {
         Ok(sitemap) => sitemap,
         Err(_) => {
             let noticias = baixar_noticias_do_espelho(&client, limite).await?;
@@ -605,44 +681,12 @@ pub async fn get_minecraft_news(limit: Option<u32>) -> Result<Vec<NoticiaMinecra
         }
     };
 
-    let mut artigos: Vec<(String, String)> = Vec::new();
-
-    for trecho in sitemap.split("<url>").skip(1) {
-        let bloco = match trecho.split("</url>").next() {
-            Some(valor_bloco) => valor_bloco,
-            None => continue,
-        };
-
-        let loc = match extrair_tag_xml(bloco, "loc") {
-            Some(valor) => valor,
-            None => continue,
-        };
-
-        if !loc.contains("/en-us/article/") {
-            continue;
-        }
-
-        let lastmod = extrair_tag_xml(bloco, "lastmod").unwrap_or_default();
-        if lastmod.is_empty() {
-            continue;
-        }
-
-        artigos.push((loc, lastmod));
-    }
-
-    if artigos.is_empty() {
-        return Err("Nenhuma notícia encontrada no sitemap do Minecraft.".to_string());
-    }
-
-    artigos.sort_by(|a, b| b.1.cmp(&a.1));
-    let candidatos: Vec<(String, String)> = artigos.into_iter().take(limite * 3).collect();
-
     let mut noticias: Vec<NoticiaMinecraft> = stream::iter(candidatos)
         .map(|(url, data)| {
             let client = client.clone();
             async move { montar_noticia_minecraft(&client, url, data).await }
         })
-        .buffer_unordered(6)
+        .buffer_unordered(3)
         .collect()
         .await;
 
@@ -719,6 +763,23 @@ pub async fn get_minecraft_article(url: String) -> Result<ConteudoNoticiaMinecra
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn sitemap_preserva_ordem_datas_empatadas_e_utf8_entre_pacotes() {
+        let xml = "<urlset><url><loc>/en-us/article/antiga</loc><lastmod>2024</lastmod></url>
+        <url><loc>/en-us/article/ação</loc><lastmod>2026</lastmod></url>
+        <url><loc>/en-us/article/segunda</loc><lastmod>2026</lastmod></url>
+        <url><loc>/pt-br/article/outra</loc><lastmod>2027</lastmod></url></urlset>";
+        for tamanho in [1, 3, 64, xml.len()] {
+            let mut artigos = ArtigosSitemap::default();
+            for parte in xml.as_bytes().chunks(tamanho) {
+                artigos.receber(parte, 2).unwrap();
+            }
+            assert_eq!(artigos.recentes.len(), 2);
+            assert_eq!(artigos.recentes[0].0, "/en-us/article/ação");
+            assert_eq!(artigos.recentes[1].0, "/en-us/article/segunda");
+        }
+    }
 
     #[test]
     fn aceita_apenas_artigos_oficiais_https() {

@@ -365,6 +365,7 @@ async fn launch_instance_com_opcoes(
     }
 
     let mut comando_java = std::process::Command::new(&java_exe);
+    separar_processo_jogo(&mut comando_java);
     comando_java.args(&args).current_dir(&instance_path);
     let sessao_logs = super::diagnostico_crash::SessaoLogs::preparar(&instance_path);
     let console = preparar_console_jogo(&instance_path)?;
@@ -397,6 +398,7 @@ async fn launch_instance_com_opcoes(
                 );
 
                 let mut comando_fallback = std::process::Command::new(&java_exe);
+                separar_processo_jogo(&mut comando_fallback);
                 comando_fallback.args(&args).current_dir(&instance_path);
                 comando_fallback.stdout(console.try_clone().map_err(|erro| erro.to_string())?);
                 comando_fallback.stderr(console.try_clone().map_err(|erro| erro.to_string())?);
@@ -429,6 +431,30 @@ async fn launch_instance_com_opcoes(
     state.iniciar_monitoramento_processo(&id, processo_iniciado, app, sessao_logs);
 
     Ok(())
+}
+
+fn separar_processo_jogo(comando: &mut std::process::Command) {
+    comando.stdin(std::process::Stdio::null());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        comando.process_group(0);
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+#[test]
+fn jogo_tem_grupo_de_processos_proprio() {
+    let mut comando = std::process::Command::new("sleep");
+    separar_processo_jogo(&mut comando);
+    let mut filho = comando.arg("10").spawn().unwrap();
+    let pid = filho.id() as libc::pid_t;
+    // SAFETY: getpgid consulta apenas o grupo do processo recém-criado.
+    let grupo = unsafe { libc::getpgid(pid) };
+    filho.kill().unwrap();
+    filho.wait().unwrap();
+    assert_eq!(grupo, pid);
 }
 
 fn preparar_console_jogo(instancia: &std::path::Path) -> Result<std::fs::File, String> {

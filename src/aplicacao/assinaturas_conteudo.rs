@@ -1,15 +1,12 @@
 pub(super) fn fingerprint_curseforge(caminho: &std::path::Path) -> Result<u32, String> {
     let bytes =
         std::fs::read(caminho).map_err(|e| format!("Erro ao ler {}: {}", caminho.display(), e))?;
-    Ok(fingerprint_bytes_curseforge(&bytes))
+    Ok(fingerprint_bytes_curseforge(bytes))
 }
 
-pub(crate) fn fingerprint_bytes_curseforge(bytes: &[u8]) -> u32 {
-    let normalizados = bytes
-        .iter()
-        .copied()
-        .filter(|byte| !matches!(byte, 9 | 10 | 13 | 32))
-        .collect::<Vec<_>>();
+pub(crate) fn fingerprint_bytes_curseforge(mut normalizados: Vec<u8>) -> u32 {
+    // O JAR já foi lido. Compacte o próprio buffer antes de calcular MurmurHash2.
+    normalizados.retain(|byte| !matches!(*byte, 9 | 10 | 13 | 32));
     let mut hash = 1u32 ^ normalizados.len() as u32;
     let constante = 0x5bd1e995u32;
     let (blocos, restante) = normalizados.as_chunks::<4>();

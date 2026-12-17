@@ -2,8 +2,8 @@ use gpui::prelude::FluentBuilder;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, linear_color_stop, linear_gradient, px, rgb, rgba, Context, Image,
-    InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    canvas, div, img, linear_color_stop, linear_gradient, px, rgb, rgba, Context,
+    InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement, RenderImage,
     StatefulInteractiveElement, Styled, StyledImage, Window,
 };
 
@@ -30,7 +30,7 @@ pub(super) struct Noticia {
     descricao: String,
     data: String,
     imagem_url: Option<String>,
-    imagem: Option<Arc<Image>>,
+    imagem: Option<Arc<RenderImage>>,
     origem: Origem,
 }
 
@@ -76,6 +76,11 @@ fn blocos_dome(conteudo: &str, resumo: &str) -> Vec<BlocoDome> {
 
 impl Launcher {
     pub(super) fn carregar_noticias(&mut self, cx: &mut Context<Self>) {
+        if let EstadoNoticias::Pronto(anteriores) = &self.noticias {
+            for imagem in anteriores.iter().filter_map(|n| n.imagem.clone()) {
+                cx.drop_image(imagem, None);
+            }
+        }
         self.noticias = EstadoNoticias::Carregando;
         let tarefa = self.runtime.spawn(consultar_noticias());
         cx.spawn(async move |tela, cx| {
@@ -85,23 +90,20 @@ impl Launcher {
                 .enumerate()
                 .filter_map(|(indice, noticia)| Some((indice, noticia.imagem_url.clone()?)))
                 .collect();
-            let runtime = tela.update(cx, |tela, cx| {
+            let carregador = tela.update(cx, |tela, cx| {
                 tela.noticias = if noticias.is_empty() {
                     EstadoNoticias::Erro
                 } else {
                     EstadoNoticias::Pronto(noticias)
                 };
                 cx.notify();
-                tela.runtime.clone()
+                assets::carregador_miniaturas(tela.runtime.clone(), 512)
             });
-            if let Ok(runtime) = runtime {
-                let mut imagens = imagens
-                    .into_iter()
-                    .map(|(indice, url)| {
-                        runtime.spawn(async move { (indice, assets::baixar_imagem(&url).await) })
-                    })
-                    .collect::<futures::stream::FuturesUnordered<_>>();
+            if let Ok(carregar) = carregador {
                 use futures::StreamExt;
+                let mut imagens = futures::stream::iter(imagens)
+                    .map(carregar)
+                    .buffer_unordered(2);
                 while let Some(resultado) = imagens.next().await {
                     let Ok((indice, Some(imagem))) = resultado else {
                         continue;
@@ -158,11 +160,7 @@ impl Launcher {
     }
 
     pub(super) fn espaco_inferior_inicio(&self) -> gpui::Pixels {
-        let base = if self.selecionada.is_some() {
-            ESPACO_BARRA_JOGO
-        } else {
-            px(24.)
-        };
+        let base = px(24.) + (ESPACO_BARRA_JOGO - px(24.)) * self.barra_jogo.nivel;
         if self.preferencias_biblioteca.selecao.is_some() {
             base + px(56.)
         } else {

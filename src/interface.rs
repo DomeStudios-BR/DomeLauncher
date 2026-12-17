@@ -17,7 +17,7 @@ use gpui_component::{
     input::{InputEvent, InputState},
     Root, Theme, ThemeMode,
 };
-use tokio::runtime::{Handle, Runtime};
+use tokio::runtime::{Builder, Handle};
 
 use crate::{
     aplicacao::{instancias_basicas, lancamento_jogo},
@@ -44,6 +44,8 @@ mod filtros_catalogo;
 mod inicio;
 mod instancia;
 mod login;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod memoria_linux;
 mod motd;
 mod novidades;
 mod perfil;
@@ -78,7 +80,10 @@ pub(crate) fn executar() -> anyhow::Result<()> {
     else {
         return Ok(());
     };
-    let runtime = Runtime::new()?;
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().min(4)))
+        .enable_all()
+        .build()?;
     let executor = runtime.handle().clone();
     let erro_janela = Rc::new(RefCell::new(None));
     let erro_abertura = erro_janela.clone();
@@ -207,6 +212,7 @@ struct Launcher {
     instancias: Vec<Instance>,
     icones: HashMap<String, Arc<gpui::Image>>,
     selecionada: Option<String>,
+    barra_jogo: animacoes::BarraInstancia,
     conta: Option<String>,
     login: login::Login,
     onboarding: bool,
@@ -303,6 +309,7 @@ impl Launcher {
             instancias: Vec::new(),
             icones: HashMap::new(),
             selecionada: None,
+            barra_jogo: Default::default(),
             conta: None,
             login: login::Login::default(),
             onboarding: false,
@@ -474,6 +481,13 @@ impl Launcher {
                     tela.acompanhar_recentes(cx);
                     tela.atualizar_presenca_discord();
                     tela.carregar_noticias(cx);
+                    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                    tela.runtime.spawn(async {
+                        // Aguarde a expiração das conexões de imagens (6 s) e das
+                        // tarefas de abertura antes de devolver as páginas ociosas.
+                        tokio::time::sleep(Duration::from_secs(22)).await;
+                        let _ = tokio::task::spawn_blocking(memoria_linux::concluir_abertura).await;
+                    });
                     cx.notify();
                 });
                 let _ = tela.update(cx, |_, cx| {
@@ -1112,6 +1126,12 @@ impl Render for Launcher {
             } else {
                 1.
             };
+        let alvo_barra = match &self.pagina {
+            Pagina::Instancia(id) | Pagina::BuscaInstancia(id) => Some(id.as_str()),
+            Pagina::Projetos | Pagina::Configuracoes => None,
+            _ => self.selecionada.as_deref(),
+        };
+        self.barra_jogo.atualizar(alvo_barra, janela);
         let configurando = self.pagina == Pagina::Configuracoes;
         if configurando {
             self.preparar_tela_configuracoes(janela, cx);
@@ -1123,7 +1143,7 @@ impl Render for Launcher {
             Pagina::Inicio => self.inicio(largura, altura, cx).into_any_element(),
             Pagina::Explorar => animacoes::aba(
                 self.explorar.tipo,
-                div().child(self.render_explorar(largura, cx)),
+                div().child(self.render_explorar(largura, janela, cx)),
             )
             .into_any_element(),
             Pagina::Projeto(_) | Pagina::VersaoModpack(_) => {
@@ -1271,27 +1291,17 @@ impl Render for Launcher {
                                         )
                                     }),
                             )
-                            .when(!pequeno || !self.social, |barra| {
+                            .when(pequeno && !self.social, |barra| {
                                 let total = self.social_dome.total_nao_lidas();
                                 barra.child(
-                                    componentes::acao(
-                                        "social",
-                                        "Social",
-                                        if self.social {
-                                            "chevronDireita"
-                                        } else {
-                                            "pessoas"
-                                        },
-                                    )
-                                    .children(
-                                        (total > 0).then(|| social::contagem_nao_lidas(total)),
-                                    )
-                                    .on_click(cx.listener(
-                                        |tela, _, _, cx| {
-                                            tela.social = !tela.social;
+                                    componentes::acao("social", "Social", "pessoas")
+                                        .children(
+                                            (total > 0).then(|| social::contagem_nao_lidas(total)),
+                                        )
+                                        .on_click(cx.listener(|tela, _, _, cx| {
+                                            tela.social = true;
                                             cx.notify();
-                                        },
-                                    )),
+                                        })),
                                 )
                             }),
                     )
@@ -1312,14 +1322,7 @@ impl Render for Launcher {
                                 |area| area.child(self.cabecalho_biblioteca_fixo()),
                             ),
                     )
-                    .when(
-                        !matches!(self.pagina, Pagina::Projetos | Pagina::Configuracoes),
-                        |area| {
-                            area.children(self.barra_instancia(altura, cx).map(|el| {
-                                animacoes::camada("entrada-barra_instancia", el, 0., 80.)
-                            }))
-                        },
-                    )
+                    .children(self.barra_instancia(altura, cx))
                     .when(self.pagina == Pagina::Inicio, |area| {
                         area.children(
                             self.barra_selecao(cx)

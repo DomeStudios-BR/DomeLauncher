@@ -12,6 +12,19 @@ fn desacelerar(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
+// O GPUI inicia o relógio no layout. Separe o primeiro quadro para que
+// carregar fontes e montar a tela não consuma toda a transição.
+fn entrada(ms: u64) -> Vec<Animation> {
+    let primeiro = 16.min(ms / 2);
+    let corte = primeiro as f32 / ms.max(1) as f32;
+    vec![
+        Animation::new(Duration::from_millis(primeiro))
+            .with_easing(move |t| desacelerar(t * corte)),
+        Animation::new(Duration::from_millis(ms - primeiro))
+            .with_easing(move |t| desacelerar(corte + t * (1. - corte))),
+    ]
+}
+
 pub(super) fn camada(
     id: impl Into<ElementId>,
     conteudo: impl IntoElement,
@@ -28,15 +41,15 @@ pub(super) fn camada_com_duracao(
     y: f32,
     ms: u64,
 ) -> impl IntoElement {
-    div().absolute().inset_0().child(conteudo).with_animation(
-        id,
-        Animation::new(Duration::from_millis(ms)).with_easing(desacelerar),
-        move |d, t| {
+    div()
+        .absolute()
+        .inset_0()
+        .child(conteudo)
+        .with_animations(id, entrada(ms), move |d, _, t| {
             let dx = px(x * (1. - t));
             let dy = px(y * (1. - t));
             d.opacity(t).left(dx).right(-dx).top(dy).bottom(-dy)
-        },
-    )
+        })
 }
 
 pub(super) fn pagina(pagina: &Pagina, corpo: AnyElement) -> AnyElement {
@@ -54,11 +67,9 @@ pub(super) fn pagina(pagina: &Pagina, corpo: AnyElement) -> AnyElement {
 }
 
 pub(super) fn aba(id: impl Into<ElementId>, painel: gpui::Div) -> impl IntoElement {
-    painel.with_animation(
-        id,
-        Animation::new(Duration::from_millis(170)).with_easing(desacelerar),
-        |d, t| d.relative().left(px(10. * (1. - t))).opacity(t),
-    )
+    painel.with_animations(id, entrada(170), |d, _, t| {
+        d.relative().left(px(10. * (1. - t))).opacity(t)
+    })
 }
 
 pub(super) fn abertura_social(aberto: bool, janela: &mut Window, cx: &mut App) -> f32 {
@@ -77,6 +88,7 @@ pub(super) struct Dialogo {
     inicio: Option<Instant>,
     pub(super) saida: Option<Fechando>,
     nivel: f32,
+    primeiro_quadro: bool,
 }
 
 impl Dialogo {
@@ -89,9 +101,23 @@ impl Dialogo {
         self.inicio = None;
     }
 
+    fn tempo(&mut self, agora: Instant) -> f32 {
+        let Some(inicio) = self.inicio else {
+            self.inicio = Some(agora);
+            self.primeiro_quadro = self.saida.is_none();
+            return 0.;
+        };
+        let mut decorrido = agora.duration_since(inicio);
+        if self.primeiro_quadro {
+            self.primeiro_quadro = false;
+            decorrido = decorrido.min(Duration::from_millis(16));
+            self.inicio = Some(agora - decorrido);
+        }
+        decorrido.as_secs_f32()
+    }
+
     pub(super) fn quadro(&mut self, janela: &Window) -> f32 {
-        let inicio = self.inicio.get_or_insert_with(Instant::now);
-        let segundos = inicio.elapsed().as_secs_f32();
+        let segundos = self.tempo(Instant::now());
         if self.saida.is_some() {
             let t = (segundos / 0.15).min(1.);
             if t >= 1. {
@@ -245,6 +271,46 @@ impl Element for Movimento {
     }
 }
 
+// A seleção lógica muda imediatamente. Guarde apenas o id necessário para
+// desenhar a barra enquanto ela desce, mesmo se a seleção mudar no meio.
+pub(super) struct BarraInstancia {
+    pub(super) id: Option<String>,
+    pub(super) nivel: f32,
+    movimento: Valor,
+}
+
+impl Default for BarraInstancia {
+    fn default() -> Self {
+        Self {
+            id: None,
+            nivel: 0.,
+            movimento: Valor::novo(0.),
+        }
+    }
+}
+
+impl BarraInstancia {
+    pub(super) fn saindo(&self) -> bool {
+        self.movimento.alvo == 0.
+    }
+
+    pub(super) fn atualizar(&mut self, alvo: Option<&str>, janela: &Window) {
+        if let Some(id) = alvo {
+            if self.id.as_deref() != Some(id) {
+                self.id = Some(id.to_owned());
+            }
+        } else if self.id.is_none() {
+            return;
+        }
+        let destino = if alvo.is_some() { 1. } else { 0. };
+        let duracao = if self.saindo() { 0.18 } else { 0.2 };
+        self.nivel = self.movimento.atualizar(destino, duracao, janela);
+        if alvo.is_none() && self.nivel == 0. {
+            self.id = None;
+        }
+    }
+}
+
 struct Valor {
     origem: f32,
     alvo: f32,
@@ -335,22 +401,18 @@ pub(super) fn painel(
     reducao: f32,
     y: f32,
 ) -> impl IntoElement {
-    conteudo.with_animation(
-        id,
-        Animation::new(Duration::from_millis(200)).with_easing(desacelerar),
-        move |d, t| {
-            d.relative()
-                .top(px(y * (1. - t)))
-                .max_w(largura * (1. - reducao * (1. - t)))
-        },
-    )
+    conteudo.with_animations(id, entrada(200), move |d, _, t| {
+        d.relative()
+            .top(px(y * (1. - t)))
+            .max_w(largura * (1. - reducao * (1. - t)))
+    })
 }
 
 #[derive(IntoElement)]
 pub(super) struct Destaque {
     pub(super) indice: usize,
     pub(super) cartao: gpui::Stateful<gpui::Div>,
-    pub(super) imagem: Option<std::sync::Arc<gpui::Image>>,
+    pub(super) imagem: Option<std::sync::Arc<gpui::RenderImage>>,
     pub(super) texto: gpui::Div,
 }
 
@@ -394,6 +456,20 @@ impl gpui::RenderOnce for Destaque {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn entrada_preserva_a_curva_apos_um_primeiro_quadro_lento() {
+        let etapas = entrada(200);
+        let limite = (etapas[0].easing)(1.);
+        assert!(limite > 0. && limite < 0.5);
+        assert_eq!(limite, (etapas[1].easing)(0.));
+        assert_eq!((etapas[1].easing)(1.), 1.);
+        let mut dialogo = Dialogo::default();
+        let inicio = Instant::now();
+        assert_eq!(dialogo.tempo(inicio), 0.);
+        assert_eq!(dialogo.tempo(inicio + Duration::from_millis(300)), 0.016);
+        assert!(dialogo.tempo(inicio + Duration::from_millis(510)) >= 0.22);
+    }
 
     #[test]
     fn mudanca_de_alvo_preserva_a_posicao_visivel() {

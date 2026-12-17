@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, rgb, rgba, Context, Div, FontWeight, Image, ObjectFit, ParentElement,
+    div, img, px, rgb, rgba, Context, Div, FontWeight, ObjectFit, ParentElement, RenderImage,
     StatefulInteractiveElement, Styled, StyledImage,
 };
 
@@ -15,7 +15,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Galeria {
     pub(super) capturas: Vec<midia::Captura>,
-    miniaturas: HashMap<String, Arc<Image>>,
+    miniaturas: HashMap<String, Arc<RenderImage>>,
     pagina: usize,
     carregando: bool,
     todas: bool,
@@ -23,6 +23,16 @@ pub(super) struct Galeria {
 }
 
 impl Galeria {
+    pub(super) fn liberar_exceto(&mut self, escolhidas: &[String], cx: &mut gpui::App) {
+        self.miniaturas.retain(|id, imagem| {
+            if escolhidas.contains(id) {
+                return true;
+            }
+            cx.drop_image(imagem.clone(), None);
+            false
+        });
+    }
+
     fn pagina_capturas(&self) -> &[midia::Captura] {
         let inicio = (self.pagina * midia::TAMANHO_PAGINA).min(self.capturas.len());
         let fim = (inicio + midia::TAMANHO_PAGINA).min(self.capturas.len());
@@ -141,8 +151,13 @@ impl Launcher {
             .as_ref()
             .map(|e| e.escolhidas.as_slice())
             .unwrap_or_default();
-        galeria.miniaturas.retain(|id, _| escolhidas.contains(id));
-        let capturas = galeria.pagina_capturas().to_vec();
+        galeria.liberar_exceto(escolhidas, cx);
+        let capturas: Vec<_> = galeria
+            .pagina_capturas()
+            .iter()
+            .filter(|c| !galeria.miniaturas.contains_key(&c.id))
+            .cloned()
+            .collect();
         let tarefa = self.runtime.spawn_blocking(move || {
             capturas
                 .into_iter()
@@ -175,7 +190,7 @@ impl Launcher {
             let galeria = &mut self.perfil_tela.galeria;
             galeria.consulta += 1;
             galeria.carregando = false;
-            galeria.miniaturas.clear();
+            galeria.liberar_exceto(&[], cx);
             cx.notify();
         }
     }

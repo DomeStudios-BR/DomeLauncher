@@ -1,0 +1,70 @@
+name: Medir memória do Dome no Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - name: Instalar NASM
+        run: |
+          choco install nasm --yes --no-progress
+          Join-Path $env:ProgramFiles NASM | Out-File -FilePath $env:GITHUB_PATH -Append
+      - uses: ./.github/actions/preparar-compilacao
+        with:
+          perfil: release
+      - name: Compilar o Dome
+        run: cargo build --release --locked --bin dome-launcher
+      - name: Medir a janela principal sem iniciar Minecraft
+        run: |
+          $raiz = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'dome'
+          if (Test-Path -LiteralPath $raiz) { throw 'O perfil do runner precisa estar limpo.' }
+          $pasta = Join-Path $raiz 'instances/teste'
+          New-Item -ItemType Directory -Path $pasta -Force | Out-Null
+          @{
+            id = 'teste'
+            name = 'Teste'
+            version = '1.21.1'
+            mcType = 'vanilla'
+            path = $pasta
+            created = '2026-09-19T00:00:00Z'
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pasta 'instance.json') -Encoding utf8NoBOM
+
+          $app = Start-Process -FilePath '.\target\release\dome-launcher.exe' -PassThru
+          try {
+            $limite = [DateTime]::UtcNow.AddSeconds(60)
+            $marcador = Join-Path $raiz 'onboarding-gpui'
+            do {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "O Dome encerrou com código $($app.ExitCode)." }
+              if ([DateTime]::UtcNow -gt $limite) { throw 'A janela ou a biblioteca não ficou pronta.' }
+            } until ($app.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $marcador))
+            if ((Get-Content -LiteralPath $marcador -Raw) -ne '1') { throw 'Primeiro acesso pendente.' }
+
+            $resultado = .\scripts\medir-memoria.ps1 -IdProcesso $app.Id
+            $cache = Test-Path -LiteralPath (Join-Path $raiz 'cache/minecraft-news-v3.json')
+            $resultado | Add-Member -NotePropertyName CacheNoticias -NotePropertyValue $cache
+            $resultado | Add-Member -NotePropertyName Commit -NotePropertyValue $env:GITHUB_SHA
+            $resultado | ConvertTo-Json | Tee-Object -FilePath memoria-windows.json
+            '### Dome Launcher em repouso' >> $env:GITHUB_STEP_SUMMARY
+            '~~~json' >> $env:GITHUB_STEP_SUMMARY
+            Get-Content memoria-windows.json >> $env:GITHUB_STEP_SUMMARY
+            '~~~' >> $env:GITHUB_STEP_SUMMARY
+            if (!$cache) { throw 'Sem cache de notícias. Medição inconclusiva.' }
+            if (!$resultado.TodasAbaixoDe50MB) { throw 'O pico privado atingiu ou excedeu 50 MB.' }
+          } finally {
+            if (!$app.HasExited) {
+              $null = $app.CloseMainWindow()
+              if (!$app.WaitForExit(5000)) { $app.Kill() }
+            }
+          }

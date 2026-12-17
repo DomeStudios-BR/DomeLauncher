@@ -29,7 +29,9 @@ mod atividade;
 pub(super) mod compartilhamentos;
 mod conversa;
 mod lista;
+mod miniaturas;
 mod nao_lidas;
+mod nomes;
 mod tempo_real;
 pub(super) mod transferencias;
 
@@ -1068,7 +1070,12 @@ impl Launcher {
                                 .gap_2()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(17.))
-                                .child(div().min_w_0().truncate().child(perfil.nome_social.clone()))
+                                .child(div().min_w_0().truncate().child(nomes::nome_social(
+                                    &perfil.nome_social,
+                                    cx,
+                                    FontWeight::SEMIBOLD,
+                                    rgb(0xffffff),
+                                )))
                                 .child(indicador_status(estado))
                                 .child(
                                     div()

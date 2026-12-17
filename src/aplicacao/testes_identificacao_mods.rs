@@ -28,7 +28,9 @@ fn assinatura(nome: &str, bytes: &[u8]) -> AssinaturaMod {
     AssinaturaMod {
         nome: nome.into(),
         sha512: format!("{:x}", Sha512::digest(bytes)),
-        fingerprint: Some(super::super::assinaturas_conteudo::fingerprint_bytes_curseforge(bytes)),
+        fingerprint: Some(
+            super::super::assinaturas_conteudo::fingerprint_bytes_curseforge(bytes.to_vec()),
+        ),
         caminho: None,
     }
 }
@@ -151,7 +153,10 @@ fn assinaturas_incluem_desativados_e_independem_do_nome() {
     assert_eq!(assinaturas[0].sha512, assinaturas[1].sha512);
     assert!(assinaturas.iter().all(|item| item.fingerprint.is_none()));
     let normalizado = super::super::assinaturas_conteudo::fingerprint_bytes_curseforge;
-    assert_eq!(normalizado(b"a b\nc\rd\te"), normalizado(b"abcde"));
+    assert_eq!(
+        normalizado(b"a b\nc\rd\te".to_vec()),
+        normalizado(b"abcde".to_vec())
+    );
     std::fs::remove_dir_all(instancia).unwrap();
 }
 

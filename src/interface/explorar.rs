@@ -2,9 +2,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, rgb, rgba, AppContext, Context, Entity, FontWeight, Image, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled,
-    StyledImage, Window,
+    div, img, px, rgb, rgba, AppContext, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, RenderImage, ScrollHandle, StatefulInteractiveElement,
+    Styled, StyledImage, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde::Deserialize;
@@ -27,6 +27,7 @@ use super::{
 };
 
 mod contagens;
+mod entrada;
 mod filtros;
 mod servidores;
 
@@ -64,6 +65,7 @@ impl Fonte {
 
 #[derive(Clone)]
 struct Resultado {
+    novo: bool,
     projeto: ProjetoFavorito,
     outras_fontes: Vec<ProjetoFavorito>,
     seguidores: u64,
@@ -116,12 +118,13 @@ pub(super) struct Explorar {
     consulta: u64,
     geracao_busca: u64,
     desatualizado: bool,
+    entrada: entrada::Entrada,
     linhas: Rc<RefCell<LinhasCatalogo>>,
     resultados: Vec<Resultado>,
     revisao_contagens: u64,
     contagens: HashMap<String, u64>,
     pendentes: std::collections::HashSet<String>,
-    icones: HashMap<String, Arc<Image>>,
+    icones: HashMap<String, Arc<RenderImage>>,
 }
 
 impl Explorar {
@@ -149,6 +152,7 @@ impl Explorar {
             consulta: 0,
             geracao_busca: 0,
             desatualizado: false,
+            entrada: Default::default(),
             linhas: Default::default(),
             resultados: Vec::new(),
             revisao_contagens: 0,
@@ -210,6 +214,9 @@ impl Launcher {
         self.explorar.mais = self.explorar.filtros.fontes_consultadas(self.explorar.tipo);
         self.explorar.geracao_busca += 1;
         self.explorar.resultados.clear();
+        for (_, imagem) in self.explorar.icones.drain() {
+            cx.drop_image(imagem, None);
+        }
         self.atualizar_contagens_explorar(cx);
         self.explorar.linhas.borrow_mut().limites.clear();
         self.explorar.erros.clear();
@@ -286,16 +293,19 @@ impl Launcher {
                 };
                 tela.consultar_contagens_explorar(cx);
                 cx.notify();
-                Some((tela.runtime.clone(), imagens))
+                Some((
+                    assets::carregador_miniaturas(tela.runtime.clone(), 128),
+                    imagens,
+                ))
             });
-            let Ok(Some((executor, imagens))) = resultado else {
+            let Ok(Some((carregar, imagens))) = resultado else {
                 return;
             };
             use futures::StreamExt;
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            let lote_grande = imagens.len() >= 6;
             let mut imagens = futures::stream::iter(imagens)
-                .map(|(chave, url)| {
-                    executor.spawn(async move { (chave, assets::baixar_imagem(&url).await) })
-                })
+                .map(carregar)
                 .buffer_unordered(6)
                 .ready_chunks(6);
             while let Some(lote) = imagens.next().await {
@@ -305,10 +315,11 @@ impl Launcher {
                     }
                     let mut mudou = false;
                     for (chave, imagem) in lote.into_iter().flatten() {
-                        if let Some(imagem) = imagem {
-                            tela.explorar.icones.insert(chave, imagem);
-                            mudou = true;
+                        let Some(imagem) = imagem else { continue };
+                        if let Some(anterior) = tela.explorar.icones.insert(chave, imagem) {
+                            cx.drop_image(anterior, None);
                         }
+                        mudou = true;
                     }
                     if mudou && tela.pagina == Pagina::Explorar {
                         cx.notify();
@@ -319,6 +330,12 @@ impl Launcher {
                     break;
                 }
             }
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            if lote_grande {
+                cx.background_executor()
+                    .spawn(async { crate::interface::memoria_linux::devolver_blocos_livres() })
+                    .detach();
+            }
         })
         .detach();
         cx.notify();
@@ -327,10 +344,13 @@ impl Launcher {
     pub(super) fn render_explorar(
         &self,
         largura: gpui::Pixels,
+        janela: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if self.explorar.tipo == "server" {
-            return self.render_servidores(largura, cx).into_any_element();
+            return self
+                .render_servidores(largura, janela, cx)
+                .into_any_element();
         }
         let projetos = &self.explorar.resultados;
         let colunas = if largura >= px(1536.) {
@@ -344,6 +364,7 @@ impl Launcher {
         let posicao = self.explorar.posicao.clone();
         let topo = posicao.bounds().top() - posicao.offset().y;
         let altura = posicao.bounds().size.height;
+        let tempo = self.explorar.entrada.quadro();
         let medidas = self.explorar.linhas.clone();
         let linhas = medidas.borrow();
         let grade = div().flex().flex_col().gap_4().flex_shrink_0().children(
@@ -356,7 +377,14 @@ impl Launcher {
                     .flex()
                     .gap_6()
                     .flex_shrink_0()
-                    .children(linha.iter().map(|projeto| self.cartao_projeto(projeto, cx)))
+                    .children(linha.iter().enumerate().map(|(coluna, projeto)| {
+                        let cartao = self.cartao_projeto(projeto, cx);
+                        if projeto.novo {
+                            entrada::subir(cartao, tempo, indice * colunas + coluna, janela)
+                        } else {
+                            cartao
+                        }
+                    }))
                     .children((linha.len()..colunas).map(|_| div().flex_1().min_w_0()))
             }),
         );
@@ -425,7 +453,7 @@ impl Launcher {
             )
             .when(!projetos.is_empty(), |area| area.child(grade))
             .when(self.explorar.carregando, |area| {
-                area.child(painel().p_4().child("Buscando projetos…"))
+                area.child(entrada::esqueletos(colunas, !projetos.is_empty()))
             })
             .when(!self.explorar.carregando && projetos.is_empty(), |area| {
                 area.child(painel().p_4().child("Nenhum projeto encontrado."))
@@ -508,7 +536,11 @@ impl Launcher {
             }))
     }
 
-    fn cartao_projeto(&self, item: &Resultado, cx: &mut Context<Self>) -> impl IntoElement {
+    fn cartao_projeto(
+        &self,
+        item: &Resultado,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let projeto = &item.projeto;
         let chave = projeto.chave();
         let locais = self.projetos_favoritos();
@@ -569,7 +601,10 @@ impl Launcher {
                                     .text_lg()
                                     .font_weight(FontWeight::BOLD)
                                     .truncate()
-                                    .child(projeto.title.clone()),
+                                    .child(
+                                        super::componentes::texto_externo(&projeto.title)
+                                            .into_owned(),
+                                    ),
                             )
                             .child(
                                 div()
@@ -597,7 +632,7 @@ impl Launcher {
                     .text_sm()
                     .text_color(rgba(0xffffff99))
                     .line_clamp(2)
-                    .child(projeto.description.clone()),
+                    .child(super::componentes::texto_externo(&projeto.description).into_owned()),
             )
             .child(
                 div()
@@ -729,6 +764,7 @@ impl Explorar {
                     .any(|p| correspondem(&p.projeto, &item.projeto))
             }));
         }
+        let anteriores = self.resultados.len();
         let mut imagens = Vec::new();
         for item in novos {
             let projeto = &item.projeto;
@@ -758,6 +794,10 @@ impl Explorar {
             } else {
                 self.resultados.push(item.clone());
             }
+        }
+        self.entrada = Default::default();
+        for (indice, item) in self.resultados.iter_mut().enumerate() {
+            item.novo = indice >= anteriores;
         }
         if ORDENACOES[self.filtros.ordenacao].0 == "downloads" {
             self.resultados
@@ -814,6 +854,7 @@ async fn consultar_catalogo(
                         return None;
                     }
                     Some(Resultado {
+                        novo: false,
                         projeto: item_do_resultado(&item, tipo)?,
                         outras_fontes: Vec::new(),
                         seguidores: item.follows.unwrap_or(0),
@@ -843,6 +884,7 @@ async fn consultar_catalogo(
         .into_iter()
         .map(|item| {
             Some(Resultado {
+                novo: false,
                 projeto: ProjetoFavorito {
                     slug: item.slug.unwrap_or_else(|| item.id.clone()),
                     id: item.id,

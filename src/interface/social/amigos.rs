@@ -97,7 +97,12 @@ impl Launcher {
                                         .text_size(px(12.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgba(0xffffffd9))
-                                        .child(div().truncate().child(amigo.nome.clone()))
+                                        .child(div().truncate().child(super::nomes::nome_social(
+                                            &amigo.nome,
+                                            cx,
+                                            FontWeight::SEMIBOLD,
+                                            rgba(0xffffffd9),
+                                        )))
                                         .children(amigo.emblema_destaque.as_ref().and_then(
                                             |emblema| imagem_social(Some(&emblema.imagem_url), 16.),
                                         )),
@@ -231,7 +236,7 @@ pub(super) fn imagem_social(fonte: Option<&str>, lado: f32) -> Option<gpui::Img>
         return None;
     }
     Some(
-        img(url.to_string())
+        img(super::miniaturas::fonte(url.to_string()))
             .size(px(lado))
             .flex_shrink_0()
             .object_fit(ObjectFit::Contain),

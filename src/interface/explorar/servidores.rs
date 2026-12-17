@@ -68,6 +68,7 @@ pub(super) struct ExplorarServidores {
     ordenacao: Seletor<Ordenacao>,
     consulta: Consulta,
     resultado: Option<Result<Resultado, String>>,
+    entrada: super::entrada::Entrada,
     geracao: u64,
     tarefa: Option<AbortHandle>,
     icones: HashMap<String, Arc<Image>>,
@@ -174,6 +175,7 @@ impl ExplorarServidores {
             ordenacao,
             consulta: Consulta::default(),
             resultado: None,
+            entrada: Default::default(),
             geracao: 0,
             tarefa: None,
             icones: HashMap::new(),
@@ -244,6 +246,7 @@ impl Launcher {
                         tela.consultar_servidores(cx);
                         return None;
                     }
+                    estado.entrada = Default::default();
                     estado.resultado = Some(resultado);
                     estado
                         .icones
@@ -262,7 +265,7 @@ impl Launcher {
             use futures::StreamExt;
             let mut imagens = futures::stream::iter(pendentes)
                 .map(|(chave, url)| {
-                    runtime.spawn(async move { (chave, assets::baixar_imagem(&url).await) })
+                    runtime.spawn(async move { (chave, assets::baixar_miniatura(&url, 192).await) })
                 })
                 .buffer_unordered(6);
             while let Some(Ok((chave, imagem))) = imagens.next().await {

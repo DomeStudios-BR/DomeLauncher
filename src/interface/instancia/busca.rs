@@ -82,7 +82,7 @@ pub(in crate::interface) struct Busca {
     consulta: Uuid,
     buscando: bool,
     resultados: Vec<ProjetoFavorito>,
-    icones: HashMap<String, Option<Arc<Image>>>,
+    icones: HashMap<String, Option<Arc<gpui::RenderImage>>>,
     instalados: HashMap<&'static str, Vec<ConteudoInstaladoDetalhado>>,
     arquivos_instalados: HashMap<String, (&'static str, String)>,
     consulta_instalados: Uuid,
@@ -372,6 +372,9 @@ impl Launcher {
                 .posicao
                 .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
             busca.resultados.clear();
+            for imagem in busca.icones.drain().filter_map(|(_, imagem)| imagem) {
+                cx.drop_image(imagem, None);
+            }
             busca.erros.clear();
         }
         let consulta = Uuid::new_v4();
@@ -438,23 +441,40 @@ impl Launcher {
                     })
                     .collect();
                 cx.notify();
-                Some((tela.runtime.clone(), imagens))
+                Some((
+                    assets::carregador_miniaturas(tela.runtime.clone(), 128),
+                    imagens,
+                ))
             });
-            let Ok(Some((runtime, imagens))) = resultado else {
+            let Ok(Some((carregar, imagens))) = resultado else {
                 return;
             };
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            let lote_grande = imagens.len() >= 6;
             let mut imagens = futures::stream::iter(imagens)
-                .map(|(chave, url)| {
-                    runtime.spawn(async move { (chave, assets::baixar_imagem(&url).await) })
-                })
+                .map(carregar)
                 .buffer_unordered(6);
-            while let Some(Ok((chave, Some(imagem)))) = imagens.next().await {
+            while let Some(resultado) = imagens.next().await {
+                let Ok((chave, Some(imagem))) = resultado else {
+                    continue;
+                };
                 let _ = tela.update(cx, |tela, cx| {
-                    if let Some(busca) = tela.buscas_instancias.get_mut(&id) {
-                        busca.icones.insert(chave, Some(imagem));
+                    if let Some(slot) = tela
+                        .buscas_instancias
+                        .get_mut(&id)
+                        .and_then(|busca| busca.icones.get_mut(&chave))
+                        .filter(|slot| slot.is_none())
+                    {
+                        *slot = Some(imagem);
                         cx.notify();
                     }
                 });
+            }
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            if lote_grande {
+                cx.background_executor()
+                    .spawn(async { crate::interface::memoria_linux::devolver_blocos_livres() })
+                    .detach();
             }
         })
         .detach();

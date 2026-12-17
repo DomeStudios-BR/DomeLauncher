@@ -105,3 +105,16 @@ test("preserva a versão semântica e a tag da beta GPUI", async () => {
     expect(manifesto.version).toBe("0.5.0-beta.1");
     expect(manifesto.platforms["linux-x86_64"].url).toContain("/gpui-v0.5.0-beta.1/");
 });
+
+test("oferece o Beta2 aos formatos de atualização interna do Beta1", async () => {
+    const pasta = await prepararArtefatos();
+    const manifesto = await gerarManifestoAtualizacao(pasta, "DomeStudios-BR/DomeLauncher", "gpui-v0.5.0-beta.2", "");
+    expect(Bun.semver.order(manifesto.version, "0.5.0-beta.1")).toBe(1);
+    for (const [sistema, formato] of [["windows", "nsis"], ["linux", "appimage"]]) {
+        const chave = sistema + "-x86_64";
+        const pacote = manifesto.platforms[chave];
+        expect(pacote.format).toBe(formato);
+        expect(pacote.url).toStartWith("https://github.com/DomeStudios-BR/DomeLauncher/releases/download/gpui-v0.5.0-beta.2/");
+        expect(manifesto.platforms[chave + "-" + formato]).toEqual(pacote);
+    }
+});

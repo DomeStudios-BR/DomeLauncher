@@ -549,40 +549,15 @@ pub struct LauncherState {
 }
 
 impl LauncherState {
-    fn listar_processos_java() -> Vec<(u32, String)> {
-        use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+    fn processo_java_em_execucao(pid: u32) -> bool {
+        use sysinfo::{Pid, ProcessRefreshKind, System};
 
-        let mut sistema = System::new_with_specifics(
-            RefreshKind::new()
-                .with_processes(ProcessRefreshKind::new().with_cmd(UpdateKind::Always)),
-        );
-        sistema.refresh_processes();
-
-        sistema
-            .processes()
-            .values()
-            .filter_map(|processo| {
-                let nome = processo.name().to_lowercase();
-                if !nome.contains("java") {
-                    return None;
-                }
-
-                let cmdline = processo
-                    .cmd()
-                    .iter()
-                    .map(|arg| arg.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase()
-                    .replace('\\', "/");
-
-                Some((processo.pid().as_u32(), cmdline))
-            })
-            .collect()
-    }
-
-    fn processo_pid_esta_em_execucao(processos_java: &[(u32, String)], pid: u32) -> bool {
-        processos_java.iter().any(|(pid_java, _)| *pid_java == pid)
+        let mut sistema = System::new();
+        let pid = Pid::from_u32(pid);
+        sistema.refresh_process_specifics(pid, ProcessRefreshKind::new())
+            && sistema
+                .process(pid)
+                .is_some_and(|processo| processo.name().to_ascii_lowercase().contains("java"))
     }
 
     fn atualizar_tempo_jogado_instancia_por_caminho(
@@ -672,8 +647,7 @@ impl LauncherState {
                     break;
                 }
 
-                let processos_java = Self::listar_processos_java();
-                if !Self::processo_pid_esta_em_execucao(&processos_java, pid) {
+                if !Self::processo_java_em_execucao(pid) {
                     let _ = Self::atualizar_tempo_jogado_instancia_por_caminho(
                         &instances_path,
                         &instance_id,

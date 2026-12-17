@@ -2217,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "dome-launcher"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "alhazen-gpui",
  "anyhow",
@@ -2236,6 +2236,7 @@ dependencies = [
  "image",
  "indexmap",
  "json5",
+ "libc",
  "local-ip-address",
  "markdown",
  "open",
@@ -2261,6 +2262,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 0.8.23",
+ "unicode-properties",
  "unicode-segmentation",
  "url",
  "urlencoding",
@@ -8589,7 +8591,6 @@ dependencies = [
  "libc",
  "ntapi",
  "once_cell",
- "rayon",
  "windows 0.52.0",
 ]
 

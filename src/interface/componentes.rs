@@ -31,6 +31,29 @@ pub(super) fn icone(nome: &'static str, lado: f32) -> impl IntoElement {
     .flex_shrink_0()
 }
 
+// O fallback do cosmic-text pode manter centenas de fontes em cache ao
+// procurar um ponto de código sem caractere atribuído. Só mude a exibição.
+pub(super) fn texto_externo(texto: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+    let sem_caractere =
+        |c: char| c > '\u{ff}' && c.general_category() == GeneralCategory::Unassigned;
+    if texto.contains(sem_caractere) {
+        texto.replace(sem_caractere, "?").into()
+    } else {
+        texto.into()
+    }
+}
+
+#[test]
+fn mantem_texto_valido_e_evita_busca_por_codigo_nao_atribuido() {
+    let valido = "Ação • 世界 🎮 👩‍💻 \u{e000}";
+    assert!(matches!(
+        texto_externo(valido),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    assert_eq!(texto_externo("A\u{378}B"), "A?B");
+}
+
 pub(super) fn texto_minecraft(texto: impl Into<SharedString>, tamanho: f32) -> Div {
     div()
         .font_family("Minecraft Ten")

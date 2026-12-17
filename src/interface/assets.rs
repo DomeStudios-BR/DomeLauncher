@@ -22,16 +22,15 @@ impl Assets {
     }
 }
 
+pub(super) fn simbolo(arquivo: &str) -> Option<&'static [u8]> {
+    include!(concat!(env!("OUT_DIR"), "/miniaturas.rs"))
+}
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let imagem: Option<&'static [u8]> = match path {
             "dome.png" => Some(include_bytes!("../../assets/icons/icon.png")),
-            "grass-block.png" => Some(include_bytes!(
-                "../../public/perfil-comunidade/assets/icons/grass-block.png"
-            )),
-            "campfire.png" => Some(include_bytes!(
-                "../../public/perfil-comunidade/assets/icons/campfire.png"
-            )),
+            "grass-block.png" | "campfire.png" => simbolo(path),
             "perfil-banner.png" => Some(include_bytes!("../../assets/perfil-banner.png")),
             "perfil-avatar.svg" => Some(include_bytes!("../../assets/perfil-avatar.svg")),
             _ => None,
@@ -95,10 +94,17 @@ pub(super) fn formato_imagem(bytes: Vec<u8>) -> Option<Arc<Image>> {
 }
 
 pub(super) fn cliente_http_imagens() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
+    static CLIENTE: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(cliente) = CLIENTE.get() {
+        return Ok(cliente.clone());
+    }
+    let cliente = reqwest::Client::builder()
+        .pool_max_idle_per_host(2)
+        .pool_idle_timeout(Duration::from_secs(6))
         .https_only(true)
         .timeout(Duration::from_secs(8))
-        .build()
+        .build()?;
+    Ok(CLIENTE.get_or_init(|| cliente).clone())
 }
 
 async fn baixar_bytes_imagem(cliente: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
@@ -112,6 +118,124 @@ async fn baixar_bytes_imagem(cliente: &reqwest::Client, url: &str) -> anyhow::Re
         bytes.extend_from_slice(&parte);
     }
     Ok(bytes)
+}
+
+// A galeria, a busca e as notícias podem enviar os pixels diretamente ao GPUI.
+// Os componentes que ainda recebem Image precisam da versão compactada.
+static VAGAS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn gif(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
+// O decodificador padrão mantém todos os quadros na resolução original.
+// Preserve os tempos da animação e use uma capa estática se exceder o orçamento.
+fn previa_gif(bytes: &[u8], lado: u32) -> Option<Arc<gpui::RenderImage>> {
+    use image::{codecs::gif::GifDecoder, AnimationDecoder, Frame, ImageDecoder};
+
+    let mut gif = GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut limites = image::Limits::default();
+    limites.max_alloc = Some(64 * 1024 * 1024);
+    gif.set_limits(limites).ok()?;
+    let mut restantes = if lado <= 128 { 2 } else { 6 } * 1024 * 1024;
+    let mut quadros = Vec::new();
+    for quadro in gif.into_frames() {
+        let quadro = quadro.ok()?;
+        let atraso = quadro.delay();
+        let mut pixels = quadro.into_buffer();
+        if pixels.width().max(pixels.height()) > lado {
+            pixels = image::DynamicImage::ImageRgba8(pixels)
+                .thumbnail(lado, lado)
+                .into_rgba8();
+        }
+        if pixels.len() > restantes || quadros.len() >= 512 {
+            quadros.truncate(1);
+            break;
+        }
+        restantes -= pixels.len();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        quadros.push(Frame::from_parts(pixels, 0, 0, atraso));
+    }
+    (!quadros.is_empty()).then(|| Arc::new(gpui::RenderImage::new(quadros)))
+}
+
+fn pixels_miniatura(bytes: &[u8], lado: u32) -> Option<image::DynamicImage> {
+    let mut leitor = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limites = image::Limits::default();
+    limites.max_alloc = Some(96 * 1024 * 1024);
+    leitor.limits(limites);
+    let imagem = leitor.decode().ok()?;
+    Some(if imagem.width().max(imagem.height()) <= lado {
+        imagem
+    } else {
+        imagem.thumbnail(lado, lado)
+    })
+}
+
+fn miniatura(bytes: Vec<u8>, lado: u32) -> Option<Arc<Image>> {
+    use std::io::Cursor;
+    if gif(&bytes) {
+        return formato_imagem(bytes);
+    }
+    let (w, h) = image::ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if w.max(h) <= lado {
+        return formato_imagem(bytes);
+    }
+    let reduzida = pixels_miniatura(&bytes, lado)?;
+    let mut png = Cursor::new(Vec::new());
+    reduzida.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    formato_imagem(png.into_inner())
+}
+
+async fn reduzir(bytes: Vec<u8>, lado: u32) -> Option<Arc<Image>> {
+    let vaga = VAGAS.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _vaga = vaga;
+        miniatura(bytes, lado)
+    })
+    .await
+    .ok()?
+}
+
+pub(super) async fn baixar_miniatura(url: &str, lado: u32) -> Option<Arc<Image>> {
+    let cliente = cliente_http_imagens().ok()?;
+    reduzir(baixar_bytes_imagem(&cliente, url).await.ok()?, lado).await
+}
+
+type TarefaMiniatura<K> = tokio::task::JoinHandle<(K, Option<Arc<gpui::RenderImage>>)>;
+
+pub(super) fn carregador_miniaturas<K: Send + 'static>(
+    runtime: tokio::runtime::Handle,
+    lado: u32,
+) -> impl Fn((K, String)) -> TarefaMiniatura<K> + 'static {
+    move |(chave, url)| {
+        runtime.spawn(async move {
+            let carregar = async {
+                let cliente = cliente_http_imagens().ok()?;
+                let bytes = baixar_bytes_imagem(&cliente, &url).await.ok()?;
+                let vaga = VAGAS.acquire().await.ok()?;
+                tokio::task::spawn_blocking(move || {
+                    let _vaga = vaga;
+                    if gif(&bytes) {
+                        return previa_gif(&bytes, lado);
+                    }
+                    let pixels = pixels_miniatura(&bytes, lado)?.into_rgba8();
+                    Some(crate::skin::textura::para_gpui(pixels))
+                })
+                .await
+                .ok()?
+            };
+            (chave, carregar.await)
+        })
+    }
 }
 
 pub(super) async fn baixar_imagem(url: &str) -> Option<Arc<Image>> {
@@ -160,12 +284,16 @@ impl gpui::http_client::HttpClient for ClienteImagens {
 
 pub(super) async fn imagem_instancia(fonte: &str) -> Option<Arc<Image>> {
     if fonte.starts_with("https://") {
-        return baixar_imagem(fonte).await;
+        return baixar_miniatura(fonte, 192).await;
     }
-    imagem_embutida(fonte)
+    reduzir(bytes_embutidos(fonte)?, 192).await
 }
 
 pub(super) fn imagem_embutida(fonte: &str) -> Option<Arc<Image>> {
+    miniatura(bytes_embutidos(fonte)?, 128)
+}
+
+fn bytes_embutidos(fonte: &str) -> Option<Vec<u8>> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let (tipo, dados) = fonte.split_once(',')?;
     if !matches!(
@@ -177,5 +305,44 @@ pub(super) fn imagem_embutida(fonte: &str) -> Option<Arc<Image>> {
     if dados.len() > 12 * 1024 * 1024 {
         return None;
     }
-    formato_imagem(STANDARD.decode(dados).ok()?)
+    STANDARD.decode(dados).ok()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn limita_quadros_do_gif_sem_apagar_animacoes_pequenas() {
+        use image::{codecs::gif::GifEncoder, Frame, RgbaImage};
+        for (total, esperado) in [(3, 3), (33, 1)] {
+            let mut bytes = Vec::new();
+            GifEncoder::new(&mut bytes)
+                .encode_frames((0..total).map(|_| Frame::new(RgbaImage::new(128, 128))))
+                .unwrap();
+            let imagem = previa_gif(&bytes, 128).unwrap();
+            assert_eq!(imagem.frame_count(), esperado);
+            assert_eq!(
+                previa_gif(&bytes, 64).unwrap().as_bytes(0).unwrap().len(),
+                64 * 64 * 4
+            );
+        }
+    }
+
+    #[test]
+    fn miniatura_preserva_proporcao_transparencia_e_imagens_pequenas() {
+        let original = image::RgbaImage::from_pixel(640, 360, image::Rgba([20, 40, 60, 128]));
+        let mut png = Cursor::new(Vec::new());
+        original
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = png.into_inner();
+        assert_eq!(miniatura(bytes.clone(), 768).unwrap().bytes, bytes);
+        let previa = miniatura(bytes, 192).unwrap();
+        let pixels = image::load_from_memory(&previa.bytes).unwrap().into_rgba8();
+        assert_eq!(pixels.dimensions(), (192, 108));
+        assert_eq!(pixels.get_pixel(0, 0)[3], 128);
+        assert!(miniatura(vec![0; 10], 128).is_none());
+    }
 }

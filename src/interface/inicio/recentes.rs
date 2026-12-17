@@ -27,7 +27,7 @@ pub(in crate::interface) struct Recentes {
 struct Estado {
     resposta: Result<ServerInfo, String>,
     atualizado: Instant,
-    imagem: Option<Arc<Image>>,
+    imagem: Option<Arc<gpui::Image>>,
 }
 
 struct Cartao {

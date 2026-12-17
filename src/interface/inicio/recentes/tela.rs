@@ -150,7 +150,15 @@ impl Launcher {
                             .items_center()
                             .gap_2()
                             .mb(px(1.))
-                            .child(texto_minecraft(nome, 14.).min_w_0().text_ellipsis())
+                            .child(
+                                texto_minecraft(
+                                    crate::interface::componentes::texto_externo(&nome)
+                                        .into_owned(),
+                                    14.,
+                                )
+                                .min_w_0()
+                                .text_ellipsis(),
+                            )
                             .children(selo),
                     )
                     .child(descricao),

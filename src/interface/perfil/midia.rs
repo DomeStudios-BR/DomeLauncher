@@ -38,9 +38,15 @@ impl Captura {
         ler_imagem(&self.caminho, LIMITE_CAPTURA)
     }
 
-    pub(super) fn previa(&self) -> Result<Arc<Image>, String> {
+    pub(super) fn previa(&self) -> Result<Arc<gpui::RenderImage>, String> {
         let (_, bytes) = bytes_imagem(&self.caminho, LIMITE_CAPTURA)?;
-        assets::formato_imagem(bytes).ok_or_else(|| "Imagem inválida.".into())
+        let imagem = image::load_from_memory(&bytes).map_err(|_| "Imagem inválida.")?;
+        let previa = if imagem.width().max(imagem.height()) > 480 {
+            imagem.thumbnail(480, 480)
+        } else {
+            imagem
+        };
+        Ok(crate::skin::textura::para_gpui(previa.into_rgba8()))
     }
 }
 
@@ -132,4 +138,31 @@ pub(super) fn capturas(instancias: &[Instance]) -> Vec<Captura> {
     capturas.retain(|captura| ids.insert(captura.id.clone()));
     capturas.truncate(LIMITE_TOTAL);
     capturas
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn galeria_reduz_apenas_a_previa_da_captura() {
+        let pasta = tempfile::tempdir().unwrap();
+        let caminho = pasta.path().join("mundo.png");
+        image::RgbImage::new(1920, 1080).save(&caminho).unwrap();
+        let original = std::fs::read(&caminho).unwrap();
+        let captura = Captura {
+            id: "mundo".into(),
+            nome: "mundo".into(),
+            instancia_nome: "teste".into(),
+            criada_em: None,
+            caminho,
+        };
+        let previa = captura.previa().unwrap();
+        assert_eq!(previa.as_bytes(0).unwrap().len(), 480 * 270 * 4);
+        let envio = captura.ler().unwrap();
+        assert_eq!(
+            envio.dados,
+            format!("data:image/png;base64,{}", STANDARD.encode(original))
+        );
+    }
 }

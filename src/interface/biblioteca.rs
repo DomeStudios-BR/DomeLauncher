@@ -468,10 +468,8 @@ impl Launcher {
         altura: gpui::Pixels,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let alvo = match &self.pagina {
-            Pagina::Instancia(id) | Pagina::BuscaInstancia(id) => id,
-            _ => self.selecionada.as_ref()?,
-        };
+        let alvo = self.barra_jogo.id.as_ref()?;
+        let nivel = self.barra_jogo.nivel;
         let instancia = self.instancias.iter().find(|i| &i.id == alvo)?;
         let id = instancia.id.clone();
         let ocupada = self.operacao.as_ref() == Some(&id);
@@ -486,13 +484,15 @@ impl Launcher {
         Some(
             div()
                 .absolute()
-                .bottom_6()
+                .bottom(px(24. - 80. * (1. - nivel)))
+                .opacity(nivel)
                 .left_6()
                 .right_6()
                 .flex()
                 .justify_center()
                 .child(
                     painel()
+                        .relative()
                         .occlude()
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .w_full()
@@ -570,7 +570,10 @@ impl Launcher {
                                 .flex()
                                 .justify_end()
                                 .child(self.opcoes_barra(instancia, cx)),
-                        ),
+                        )
+                        .when(self.barra_jogo.saindo(), |barra| {
+                            barra.child(div().absolute().inset_0().occlude())
+                        }),
                 ),
         )
     }
@@ -589,7 +592,9 @@ impl Launcher {
 // O GPUI 0.2.2 pode encurtar o trecho em negrito durante uma medição
 // provisória. Calcule as reticências só depois de conhecer a largura final.
 fn nome_instancia(nome: &str, lista: bool) -> impl IntoElement {
-    let nome: gpui::SharedString = nome.replace(['\r', '\n'], " ").into();
+    let nome: gpui::SharedString = super::componentes::texto_externo(nome)
+        .replace(['\r', '\n'], " ")
+        .into();
     let tamanho = px(if lista { 14. } else { 12. });
     let altura = px(if lista { 20. } else { 16. });
     div()

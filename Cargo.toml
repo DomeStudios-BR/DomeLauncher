@@ -1,9 +1,18 @@
 [package]
 name = "dome-launcher"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 description = "Launcher desktop da Dome Studios para Minecraft"
 authors = ["Dome Studios"]
 edition = "2021"
+default-run = "dome-launcher"
+
+[features]
+oauth-externo = []
+
+[[bin]]
+name = "dome-oauth"
+path = "src/oauth_main.rs"
+required-features = ["oauth-externo"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -16,13 +25,14 @@ gpui-component = { version = "=0.5.1", default-features = false }
 glam = "0.30"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 png = "=0.18.1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "multipart", "stream", "gzip", "brotli"] }
 scraper = "0.24"
 regex = "=1.12.2"
 markdown = "1.0"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 unicode-segmentation = "1.12"
 tokio = { version = "1.49.0", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
@@ -45,7 +55,7 @@ local-ip-address = "0.6.8"
 p256 = { version = "0.13.2", features = ["ecdsa", "pem"] }
 chrono = { version = "0.4.42", features = ["serde"] }
 uuid = { version = "1.19.0", features = ["v4", "serde"] }
-sysinfo = "0.30.5"
+sysinfo = { version = "0.30.5", default-features = false }
 futures = "0.3"
 quartz_nbt = { version = "0.2.9", features = ["serde"] }
 hickory-resolver = "0.24.4"
@@ -102,3 +112,20 @@ excludedLibs = ["libwayland-client.so*"]
 
 [package.metadata.packager.nsis]
 installerIcon = "assets/icons/icon.ico"
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release.package.dome-launcher]
+opt-level = "s"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+# Mantenha o launcher depurável e otimize o layout e a pintura de cada quadro.
+[profile.dev.package.gpui]
+opt-level = 2
+debug = 1
+
+[profile.dev.package.taffy]
+opt-level = 2

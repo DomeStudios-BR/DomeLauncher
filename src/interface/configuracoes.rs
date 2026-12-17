@@ -85,6 +85,7 @@ enum Campo {
 pub(super) struct TelaConfiguracoes {
     pub(super) janela: AnyWindowHandle,
     aba: usize,
+    animar_aba: bool,
     focos: [FocusHandle; 6],
     campos: Option<Campos>,
     pub(super) ram_maquina: Option<u32>,
@@ -124,6 +125,7 @@ impl TelaConfiguracoes {
         Self {
             janela: janela.window_handle(),
             aba: 0,
+            animar_aba: false,
             focos: std::array::from_fn(|_| cx.focus_handle()),
             campos: None,
             ram_maquina: None,
@@ -181,6 +183,12 @@ impl Launcher {
         let Some(config) = &self.configuracoes else {
             return;
         };
+        // Só a aba de sincronização usa a lista. Evite clonar e formatar
+        // a biblioteca a cada quadro das outras abas.
+        let vista = &self.tela_configuracoes;
+        if vista.campos.is_some() && Aba::TODAS[vista.aba].0 != Aba::Sincronizacao {
+            return;
+        }
         let opcoes: Vec<_> = std::iter::once(OpcaoInstancia {
             id: String::new(),
             titulo: "Selecione uma instância".into(),
@@ -240,13 +248,10 @@ impl Launcher {
             return;
         }
         self.tela_configuracoes.aba = 0;
+        self.tela_configuracoes.animar_aba = false;
         self.tela_configuracoes.mostrar_cor = false;
         self.tela_configuracoes.mostrar_jvm = false;
         self.tela_configuracoes.mostrar_javas = true;
-        self.carregar_ram(cx);
-        if !self.tela_configuracoes.javas_carregados {
-            self.detectar_java(cx);
-        }
     }
 
     fn selecionar_aba_configuracoes(
@@ -255,7 +260,16 @@ impl Launcher {
         janela: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.tela_configuracoes.aba = indice;
+        // A abertura da página já anima todo o conteúdo.
+        if self.tela_configuracoes.aba != indice {
+            self.tela_configuracoes.animar_aba = true;
+            self.tela_configuracoes.aba = indice;
+        }
+        match Aba::TODAS[indice].0 {
+            Aba::Desempenho => self.carregar_ram(cx),
+            Aba::Java if !self.tela_configuracoes.javas_carregados => self.detectar_java(cx),
+            _ => {}
+        }
         self.tela_configuracoes.focos[indice].focus(janela);
         cx.notify();
     }

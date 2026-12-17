@@ -113,6 +113,7 @@ mod testes {
             serde_json::from_value(serde_json::json!({"id":"1","source":source})).unwrap()
         };
         let r = Resultado {
+            novo: false,
             projeto: projeto("modrinth"),
             outras_fontes: vec![projeto("curseforge")],
             seguidores: 37,

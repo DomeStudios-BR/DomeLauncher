@@ -206,7 +206,7 @@ impl Launcher {
                 return;
             };
             let imagem = runtime
-                .spawn(async move { assets::baixar_imagem(&url).await })
+                .spawn(async move { assets::baixar_miniatura(&url, 192).await })
                 .await
                 .ok()
                 .flatten();

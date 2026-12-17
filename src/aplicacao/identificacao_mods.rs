@@ -277,7 +277,7 @@ async fn preparar_fingerprints(
                 ));
             }
             item.fingerprint = Some(super::assinaturas_conteudo::fingerprint_bytes_curseforge(
-                &bytes,
+                bytes,
             ));
         }
         Ok(pendentes)

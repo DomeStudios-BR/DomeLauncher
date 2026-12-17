@@ -161,10 +161,15 @@ impl Launcher {
                                     .font_weight(FontWeight::BOLD)
                                     .child(titulo.to_uppercase()),
                             )
-                            .child(crate::interface::animacoes::aba(
-                                ("aba-configuracoes", vista.aba),
-                                painel.p_5(),
-                            )),
+                            .child(if vista.animar_aba {
+                                crate::interface::animacoes::aba(
+                                    ("aba-configuracoes", vista.aba),
+                                    painel.p_5(),
+                                )
+                                .into_any_element()
+                            } else {
+                                painel.p_5().into_any_element()
+                            }),
                     )),
             )
     }
@@ -187,7 +192,7 @@ impl Launcher {
                     .child(div().flex_1().min_w_0().px_3().flex().gap_2().items_center()
                         .border_1().border_color(rgba(0xffffff1a)).bg(rgba(0x00000033))
                         .child(div().text_color(cor.texto()).child(icone("pasta", 15.)))
-                        .child(div().min_w_0().truncate().text_size(px(11.)).font_family("monospace")
+                        .child(div().min_w_0().truncate().text_size(px(11.))
                             .text_color(rgba(0xffffff99)).child(config.instances_path.clone())))
                     .child(controle("pasta-config", "Escolher pasta", Some(if escolhendo { "carregando" } else { "pasta" }))
                         .when(pode_escolher, |b| b.on_click(cx.listener(|tela, _, _, cx| tela.escolher_pasta(cx))))
