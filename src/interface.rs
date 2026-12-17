@@ -71,6 +71,8 @@ const FOLGA_CONTEUDO: gpui::Pixels = px(24.);
 const ESPACO_BARRA_JOGO: gpui::Pixels = px(112.);
 
 pub(crate) fn executar() -> anyhow::Result<()> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    memoria_linux::configurar_alocador();
     let convite = encaminhamento::convite_da_linha_de_comando();
     let Some(primaria) = encaminhamento::InstanciaPrimaria::adquirir(
         &crate::launcher::pasta_dados_launcher(),
@@ -208,6 +210,7 @@ struct Launcher {
     foco: FocusHandle,
     pagina: Pagina,
     anteriores: Vec<Pagina>,
+    limpeza_paginas: Option<gpui::Task<()>>,
     proximas: Vec<Pagina>,
     instancias: Vec<Instance>,
     icones: HashMap<String, Arc<gpui::Image>>,
@@ -305,6 +308,7 @@ impl Launcher {
             foco: cx.focus_handle(),
             pagina: Pagina::Inicio,
             anteriores: Vec::new(),
+            limpeza_paginas: None,
             proximas: Vec::new(),
             instancias: Vec::new(),
             icones: HashMap::new(),
@@ -645,15 +649,30 @@ impl Launcher {
             }
         })
         .detach();
+        let mut ultima_consulta = None::<std::time::Instant>;
         cx.spawn(async move |tela, cx| loop {
+            if ultima_consulta.is_some() {
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+            }
             let Ok(ids) = tela.update(cx, |tela, _| {
-                tela.instancias
-                    .iter()
-                    .map(|instancia| instancia.id.clone())
-                    .collect()
+                // Mantenha a verificação rápida durante o jogo, sem varrer
+                // todos os processos a cada quatro segundos em repouso.
+                if !tela.execucoes.values().any(|ativa| *ativa)
+                    && ultima_consulta.is_some_and(|t| t.elapsed() < Duration::from_secs(20))
+                {
+                    return None;
+                }
+                Some(
+                    tela.instancias
+                        .iter()
+                        .map(|instancia| instancia.id.clone())
+                        .collect(),
+                )
             }) else {
                 break;
             };
+            let Some(ids) = ids else { continue };
+            ultima_consulta = Some(std::time::Instant::now());
             let estado = estado.clone();
             if let Ok(Ok(execucoes)) = runtime
                 .spawn(async move { instancia_sistema::get_running_instances(ids, &estado).await })
@@ -670,7 +689,6 @@ impl Launcher {
                     }
                 });
             }
-            cx.background_executor().timer(Duration::from_secs(4)).await;
         })
         .detach();
     }
@@ -728,6 +746,9 @@ impl Launcher {
     fn navegar(&mut self, pagina: Pagina, cx: &mut Context<Self>) {
         if self.pagina != pagina {
             let anterior = std::mem::replace(&mut self.pagina, pagina);
+            if self.anteriores.len() >= 100 {
+                self.anteriores.remove(0);
+            }
             self.anteriores.push(anterior);
             self.proximas.clear();
             self.menu_instancia = false;
@@ -737,6 +758,34 @@ impl Launcher {
     }
 
     fn atualizar_pagina(&mut self, cx: &mut Context<Self>) {
+        // Voltar rapidamente deve reutilizar os ícones e preservar a rolagem.
+        // Substituir a tarefa cancela o temporizador da navegação anterior.
+        self.limpeza_paginas = Some(cx.spawn(async move |tela, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(12))
+                .await;
+            let _ = tela.update(cx, |tela, cx| {
+                tela.liberar_catalogo_oculto(cx);
+                tela.liberar_buscas_ocultas(cx);
+                tela.liberar_skins_ocultas(cx);
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                if tela.pagina == Pagina::Inicio
+                    && !tela.projetos.ocupado
+                    && !tela.criando_instancia()
+                    && !tela.importacao.em_curso()
+                    && !tela.social_dome.transferindo()
+                    && !tela.execucoes.values().any(|ativa| *ativa)
+                {
+                    tela.runtime.spawn_blocking(memoria_linux::apos_navegacao);
+                } else {
+                    tela.runtime
+                        .spawn_blocking(memoria_linux::devolver_blocos_livres);
+                }
+            });
+        }));
+        if let Pagina::BuscaInstancia(id) = &self.pagina {
+            self.carregar_icones_busca(id.clone(), cx);
+        }
         self.menu_biblioteca = None;
         self.carregar_recentes(cx);
         self.videos_descricao.clear();
@@ -955,22 +1004,15 @@ impl Launcher {
                             tela.servidores_em_execucao.remove(&id);
                         }
                         tela.execucoes.insert(id, !rodando);
+                        if !rodando && tela.fechar_apos_iniciar(cx) {
+                            cx.defer(|app| app.quit());
+                            return;
+                        }
                         tela.atualizar_presenca_discord();
                         tela.atualizar_atividade_social(cx);
                         tela.recarregar_instancias(cx);
                         if let Some(proxima) = iniciar_depois {
                             tela.iniciar_se_parada(proxima, cx);
-                        }
-                        if !rodando
-                            && tela
-                                .configuracoes
-                                .as_ref()
-                                .is_some_and(|config| config.close_on_launch)
-                        {
-                            let janela = tela.tela_configuracoes.janela;
-                            cx.defer(move |app| {
-                                let _ = janela.update(app, |_, janela, _| janela.minimize_window());
-                            });
                         }
                     }
                     Err(erro) => tela.erro = Some(erro),
@@ -980,6 +1022,27 @@ impl Launcher {
         })
         .detach();
         cx.notify();
+    }
+
+    fn fechar_apos_iniciar(&mut self, cx: &mut Context<Self>) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if self.atualizacao.instalando() {
+            return false;
+        }
+        self.configuracoes
+            .as_ref()
+            .is_some_and(|c| c.close_on_launch)
+            && !self.criando_instancia()
+            && !self.exclusoes.em_curso()
+            && !self.importacao.em_curso()
+            && !self.exportacao_lote
+            && !self.projetos.ocupado
+            && self.skins.operacao.is_none()
+            && !self.social_dome.transferindo()
+            && !self.social_dome.operacao_social_em_andamento()
+            && !self.login_em_andamento()
+            && self.pode_fechar_ajustes_instancias(cx)
+            && self.pode_fechar_configuracoes(cx)
     }
 
     fn barra_lateral(&self, cx: &mut Context<Self>) -> impl IntoElement {

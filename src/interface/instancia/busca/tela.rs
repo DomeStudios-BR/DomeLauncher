@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-use super::{correspondem, Busca, Fonte, Launcher, Pagina, ORDENACOES};
+use super::{Busca, Fonte, Launcher, Pagina, ORDENACOES};
 
 impl Busca {
     fn atualizar_placeholder(&self, janela: &mut gpui::Window, cx: &mut Context<Launcher>) {
@@ -207,8 +207,18 @@ impl Launcher {
                                     .child("Nenhum resultado encontrado"),
                             )
                         })
-                        .children(grupos(busca).into_iter().map(|variantes| {
-                            self.cartao_busca_instancia(&id, busca, variantes, cx)
+                        .children(busca.grupos.iter().map(|grupo| {
+                            let a = &busca.resultados[grupo.principal];
+                            let b = &busca.resultados[grupo.alternativa.unwrap_or(grupo.principal)];
+                            let variantes = [a, b];
+                            let quantidade = if grupo.alternativa.is_some() { 2 } else { 1 };
+                            self.cartao_busca_instancia(
+                                &id,
+                                busca,
+                                &variantes[..quantidade],
+                                grupo.instalado,
+                                cx,
+                            )
                         }))
                         .when(
                             busca.mais.contains(&true)
@@ -558,7 +568,8 @@ impl Launcher {
         &self,
         id: &str,
         busca: &Busca,
-        variantes: Vec<&ProjetoFavorito>,
+        variantes: &[&ProjetoFavorito],
+        instalado: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let projeto = variantes[0];
@@ -567,14 +578,16 @@ impl Launcher {
         let instalar = projeto.clone();
         let destino = id.to_owned();
         let revisar = id.to_owned();
-        let marcado = variantes
-            .iter()
-            .any(|p| busca.selecao.iter().any(|s| s.chave() == p.chave()));
-        let instalado = variantes.iter().any(|p| busca.ja_instalado(p));
+        let marcado = variantes.iter().any(|p| {
+            busca
+                .selecao
+                .iter()
+                .any(|s| s.source == p.source && s.id == p.id)
+        });
         let direto = variantes
             .iter()
             .any(|p| busca.direto.as_ref() == Some(&p.chave()));
-        let favorito = self.tem_projeto_favorito(&variantes);
+        let favorito = self.tem_projeto_favorito(variantes);
         let total = variantes
             .iter()
             .filter_map(|p| p.downloads)
@@ -764,32 +777,4 @@ fn rotulo(texto: &'static str) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(rgba(0xffffff66))
         .child(texto.to_uppercase())
-}
-
-fn grupos(busca: &Busca) -> Vec<Vec<&ProjetoFavorito>> {
-    let mut linhas: Vec<Vec<&ProjetoFavorito>> = Vec::new();
-    for projeto in &busca.resultados {
-        if let Some(linha) = linhas
-            .iter_mut()
-            .find(|linha| linha.len() == 1 && correspondem(linha[0], projeto))
-        {
-            linha.push(projeto);
-            if projeto.source == "modrinth" {
-                linha.swap(0, 1);
-            }
-        } else {
-            linhas.push(vec![projeto]);
-        }
-    }
-    if ORDENACOES[busca.ordenacao].0 == "downloads" {
-        linhas.sort_by_cached_key(|linha| {
-            std::cmp::Reverse(
-                linha
-                    .iter()
-                    .map(|projeto| projeto.downloads.unwrap_or(0))
-                    .sum::<u64>(),
-            )
-        });
-    }
-    linhas
 }

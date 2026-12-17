@@ -134,6 +134,12 @@ impl Amizade {
 }
 
 impl PainelSocial {
+    pub(super) fn transferindo(&self) -> bool {
+        self.transferencias.em_curso()
+            || self.compartilhamentos.em_curso()
+            || self.instalacao_atividade.em_curso()
+    }
+
     pub(super) fn operacao_social_em_andamento(&self) -> bool {
         self.conectando || self.operando
     }

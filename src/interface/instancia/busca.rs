@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     aplicacao::{
-        conteudo_instalado::{obter_conteudo_instalado_detalhado, ConteudoInstaladoDetalhado},
+        conteudo_instalado::{listar_instalados, ArquivoInstalado},
         mods_conteudo::{
             self, fila::PlanoInstalacaoConteudo, CategoriaBuscaOnline, FiltrosBuscaOnline,
             ModSearchResult, SelecaoInstalacaoConteudo,
@@ -82,8 +82,9 @@ pub(in crate::interface) struct Busca {
     consulta: Uuid,
     buscando: bool,
     resultados: Vec<ProjetoFavorito>,
+    grupos: Vec<GrupoResultado>,
     icones: HashMap<String, Option<Arc<gpui::RenderImage>>>,
-    instalados: HashMap<&'static str, Vec<ConteudoInstaladoDetalhado>>,
+    instalados: HashMap<&'static str, IndiceInstalados>,
     arquivos_instalados: HashMap<String, (&'static str, String)>,
     consulta_instalados: Uuid,
     offsets: [u32; 2],
@@ -118,6 +119,7 @@ impl Busca {
             consulta: Uuid::nil(),
             buscando: false,
             resultados: Vec::new(),
+            grupos: Vec::new(),
             icones: HashMap::new(),
             instalados: HashMap::new(),
             arquivos_instalados: HashMap::new(),
@@ -287,12 +289,20 @@ impl Launcher {
         let destino = id.clone();
         let consulta = Uuid::new_v4();
         busca.consulta_instalados = consulta;
-        let tarefa = self.runtime.spawn(async move {
-            obter_conteudo_instalado_detalhado(destino, diretorio_conteudo(tipo).into(), &estado)
-                .await
+        let tarefa = self.runtime.spawn_blocking(move || {
+            let (_, arquivos) = listar_instalados(&destino, diretorio_conteudo(tipo), &estado)?;
+            let nomes: HashSet<_> = arquivos
+                .iter()
+                .flat_map(|a| {
+                    std::iter::once(a.file_name.as_str())
+                        .chain(a.file_name.strip_suffix(".disabled"))
+                })
+                .map(str::to_owned)
+                .collect();
+            Ok::<_, String>((nomes, IndiceInstalados::novo(arquivos)))
         });
         cx.spawn(async move |tela, cx| {
-            let Ok(Ok(instalados)) = tarefa.await else {
+            let Ok(Ok((nomes, instalados))) = tarefa.await else {
                 return;
             };
             let _ = tela.update(cx, |tela, cx| {
@@ -302,14 +312,10 @@ impl Launcher {
                     .filter(|b| b.consulta_instalados == consulta)
                 {
                     busca.arquivos_instalados.retain(|_, (categoria, nome)| {
-                        *categoria != diretorio_conteudo(tipo)
-                            || instalados.iter().any(|item| {
-                                item.file_name == *nome
-                                    || item.file_name.strip_suffix(".disabled")
-                                        == Some(nome.as_str())
-                            })
+                        *categoria != diretorio_conteudo(tipo) || nomes.contains(nome.as_str())
                     });
                     busca.instalados.insert(tipo, instalados);
+                    busca.atualizar_grupos();
                     cx.notify();
                 }
             });
@@ -372,6 +378,7 @@ impl Launcher {
                 .posicao
                 .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
             busca.resultados.clear();
+            busca.grupos.clear();
             for imagem in busca.icones.drain().filter_map(|(_, imagem)| imagem) {
                 cx.drop_image(imagem, None);
             }
@@ -413,7 +420,7 @@ impl Launcher {
         let id = id.to_owned();
         cx.spawn(async move |tela, cx| {
             let resposta = tarefa.await;
-            let resultado = tela.update(cx, |tela, cx| {
+            let _ = tela.update(cx, |tela, cx| {
                 let busca = tela
                     .buscas_instancias
                     .get_mut(&id)
@@ -425,50 +432,92 @@ impl Launcher {
                             busca.anexar_favoritos(favoritos, &termo_local);
                         }
                         busca.anexar_paginas(tipo, paginas);
+                        busca.atualizar_grupos();
                     }
                     Err(erro) => busca.erros.push(erro.to_string()),
                 }
-                let imagens: Vec<_> = busca
-                    .resultados
-                    .iter()
-                    .filter_map(|projeto| {
-                        let chave = projeto.chave();
-                        if projeto.icon_url.is_empty() || busca.icones.contains_key(&chave) {
-                            return None;
-                        }
-                        busca.icones.insert(chave.clone(), None);
-                        Some((chave, projeto.icon_url.clone()))
-                    })
-                    .collect();
                 cx.notify();
-                Some((
-                    assets::carregador_miniaturas(tela.runtime.clone(), 128),
-                    imagens,
-                ))
+                tela.carregar_icones_busca(id, cx);
+                Some(())
             });
-            let Ok(Some((carregar, imagens))) = resultado else {
-                return;
-            };
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(in crate::interface) fn liberar_buscas_ocultas(&mut self, cx: &mut Context<Self>) {
+        for (id, busca) in &mut self.buscas_instancias {
+            if matches!(&self.pagina, Pagina::BuscaInstancia(visivel) if visivel == id) {
+                continue;
+            }
+            for imagem in busca.icones.drain().filter_map(|(_, imagem)| imagem) {
+                cx.drop_image(imagem, None);
+            }
+        }
+    }
+
+    pub(in crate::interface) fn carregar_icones_busca(
+        &mut self,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(&self.pagina, Pagina::BuscaInstancia(visivel) if visivel == &id) {
+            return;
+        }
+        let Some(busca) = self.buscas_instancias.get_mut(&id) else {
+            return;
+        };
+        let imagens: Vec<_> = busca
+            .resultados
+            .iter()
+            .filter_map(|projeto| {
+                let chave = projeto.chave();
+                if projeto.icon_url.is_empty() || busca.icones.contains_key(&chave) {
+                    return None;
+                }
+                busca.icones.insert(chave.clone(), None);
+                Some((chave, projeto.icon_url.clone()))
+            })
+            .collect();
+        if imagens.is_empty() {
+            return;
+        }
+        let carregar = assets::carregador_miniaturas(self.runtime.clone(), 128);
+        cx.spawn(async move |tela, cx| {
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             let lote_grande = imagens.len() >= 6;
             let mut imagens = futures::stream::iter(imagens)
                 .map(carregar)
-                .buffer_unordered(6);
-            while let Some(resultado) = imagens.next().await {
-                let Ok((chave, Some(imagem))) = resultado else {
-                    continue;
-                };
-                let _ = tela.update(cx, |tela, cx| {
-                    if let Some(slot) = tela
-                        .buscas_instancias
-                        .get_mut(&id)
-                        .and_then(|busca| busca.icones.get_mut(&chave))
-                        .filter(|slot| slot.is_none())
+                .buffer_unordered(6)
+                .ready_chunks(6);
+            while let Some(lote) = imagens.next().await {
+                let ativo = tela.update(cx, |tela, cx| {
+                    let Some(busca) = tela.buscas_instancias.get_mut(&id) else {
+                        return false;
+                    };
+                    if busca.icones.is_empty() {
+                        return false;
+                    }
+                    let mut mudou = false;
+                    for (chave, imagem) in lote.into_iter().flatten() {
+                        let Some(imagem) = imagem else { continue };
+                        if let Some(slot) =
+                            busca.icones.get_mut(&chave).filter(|slot| slot.is_none())
+                        {
+                            *slot = Some(imagem);
+                            mudou = true;
+                        }
+                    }
+                    if mudou
+                        && matches!(&tela.pagina, Pagina::BuscaInstancia(visivel) if visivel == &id)
                     {
-                        *slot = Some(imagem);
                         cx.notify();
                     }
+                    true
                 });
+                if !matches!(ativo, Ok(true)) {
+                    break;
+                }
             }
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             if lote_grande {
@@ -751,6 +800,7 @@ impl Launcher {
                     busca.instalando = false;
                     busca.progresso = None;
                     busca.arquivos_instalados.extend(instalados);
+                    busca.atualizar_grupos();
                     busca.selecao.retain(|p| {
                         !concluidos.contains(&format!("{}:project:{}", p.source, p.id))
                     });
@@ -783,21 +833,71 @@ impl Launcher {
     }
 }
 
+struct GrupoResultado {
+    principal: usize,
+    alternativa: Option<usize>,
+    instalado: bool,
+}
+
+// Os índices continuam válidos até a próxima alteração dos resultados.
+// A seleção e os favoritos continuam sendo consultados a cada quadro.
+fn agrupar_resultados(
+    projetos: &[ProjetoFavorito],
+    downloads: bool,
+    instalado: impl Fn(&ProjetoFavorito) -> bool,
+) -> Vec<GrupoResultado> {
+    let mut grupos: Vec<GrupoResultado> = Vec::new();
+    let nomes: Vec<_> = projetos
+        .iter()
+        .map(super::super::filtros_catalogo::Identidade::nova)
+        .collect();
+    for (indice, projeto) in projetos.iter().enumerate() {
+        if let Some(grupo) = grupos.iter_mut().find(|grupo| {
+            grupo.alternativa.is_none() && nomes[grupo.principal].corresponde(&nomes[indice])
+        }) {
+            grupo.instalado |= instalado(projeto);
+            grupo.alternativa = Some(if projeto.source == "modrinth" {
+                std::mem::replace(&mut grupo.principal, indice)
+            } else {
+                indice
+            });
+        } else {
+            grupos.push(GrupoResultado {
+                principal: indice,
+                alternativa: None,
+                instalado: instalado(projeto),
+            });
+        }
+    }
+    if downloads {
+        grupos.sort_by_cached_key(|g| {
+            let a = projetos[g.principal].downloads.unwrap_or(0);
+            let b = g
+                .alternativa
+                .and_then(|i| projetos[i].downloads)
+                .unwrap_or(0);
+            std::cmp::Reverse(a.saturating_add(b))
+        });
+    }
+    grupos
+}
+
 impl Busca {
+    fn atualizar_grupos(&mut self) {
+        self.grupos = agrupar_resultados(
+            &self.resultados,
+            ORDENACOES[self.ordenacao].0 == "downloads",
+            |p| self.ja_instalado(p),
+        );
+    }
+
     fn ja_instalado(&self, projeto: &ProjetoFavorito) -> bool {
         self.arquivos_instalados
             .contains_key(&format!("{}:project:{}", projeto.source, projeto.id))
             || self
                 .instalados
                 .get(projeto.tipo.as_str())
-                .into_iter()
-                .flatten()
-                .any(|item| {
-                    item.identificacao.as_ref().is_some_and(|identificado| {
-                        identificado.project_id.as_deref() == Some(projeto.id.as_str())
-                            && identificado.source.as_deref() == Some(projeto.source.as_str())
-                    }) || arquivo_do_projeto(&item.file_name, &projeto.slug)
-                })
+                .is_some_and(|indice| indice.contem(projeto))
     }
 
     fn anexar_favoritos(&mut self, favoritos: Vec<ProjetoFavorito>, termo: &str) {
@@ -877,31 +977,111 @@ impl Busca {
     }
 }
 
-fn arquivo_do_projeto(arquivo: &str, slug: &str) -> bool {
+// Guarde somente os campos usados na busca, sem reter os metadados
+// completos de cada arquivo da instância entre as consultas.
+#[derive(Default)]
+struct IndiceInstalados {
+    projetos: HashMap<String, HashSet<String>>,
+    nomes: Vec<String>,
+    compactos: Vec<String>,
+}
+
+impl IndiceInstalados {
+    fn novo(arquivos: Vec<ArquivoInstalado>) -> Self {
+        let mut indice = Self::default();
+        for arquivo in arquivos {
+            if let Some(dados) = arquivo.identificacao {
+                if let (Some(fonte), Some(id)) = (dados.source, dados.project_id) {
+                    indice.projetos.entry(fonte).or_default().insert(id);
+                }
+            }
+            indice.adicionar_nome(&arquivo.file_name);
+        }
+        indice.nomes.sort_unstable();
+        indice.compactos.sort_unstable();
+        indice
+    }
+
     fn normalizar(texto: &str) -> String {
         texto
+            .to_lowercase()
             .split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|parte| !parte.is_empty())
             .collect::<Vec<_>>()
             .join("-")
     }
-    let arquivo = arquivo.to_lowercase();
-    let arquivo = arquivo.strip_suffix(".disabled").unwrap_or(&arquivo);
-    let arquivo = arquivo
-        .strip_suffix(".jar")
-        .or_else(|| arquivo.strip_suffix(".zip"))
-        .unwrap_or(arquivo);
-    let nome = normalizar(arquivo);
-    let slug = normalizar(&slug.to_lowercase());
-    if slug.is_empty() {
-        return false;
+
+    fn adicionar_nome(&mut self, nome: &str) {
+        let arquivo = nome.to_lowercase();
+        let arquivo = arquivo.strip_suffix(".disabled").unwrap_or(&arquivo);
+        let arquivo = arquivo
+            .strip_suffix(".jar")
+            .or_else(|| arquivo.strip_suffix(".zip"))
+            .unwrap_or(arquivo);
+        let nome = Self::normalizar(arquivo);
+        self.compactos.push(nome.replace('-', ""));
+        self.nomes.push(nome);
     }
-    nome == slug
-        || nome
-            .strip_prefix(&slug)
-            .is_some_and(|resto| resto.starts_with('-'))
-        || {
-            let compacto = slug.replace('-', "");
-            compacto.len() >= 4 && nome.replace('-', "").starts_with(&compacto)
+
+    fn contem(&self, projeto: &ProjetoFavorito) -> bool {
+        self.projetos
+            .get(&projeto.source)
+            .is_some_and(|ids| ids.contains(&projeto.id))
+            || self.contem_slug(&projeto.slug)
+    }
+
+    fn contem_slug(&self, slug: &str) -> bool {
+        let slug = Self::normalizar(slug);
+        if slug.is_empty() {
+            return false;
         }
+        let i = self.nomes.partition_point(|nome| nome < &slug);
+        if self.nomes.get(i).is_some_and(|nome| {
+            nome == &slug
+                || nome
+                    .strip_prefix(&slug)
+                    .is_some_and(|resto| resto.starts_with('-'))
+        }) {
+            return true;
+        }
+        let compacto = slug.replace('-', "");
+        if compacto.len() < 4 {
+            return false;
+        }
+        let i = self.compactos.partition_point(|nome| nome < &compacto);
+        self.compactos
+            .get(i)
+            .is_some_and(|nome| nome.starts_with(&compacto))
+    }
+}
+
+#[test]
+fn indice_preserva_extensoes_versoes_e_slugs_curtos() {
+    let mut indice = IndiceInstalados::default();
+    indice.adicionar_nome("AB-1.0.jar.disabled");
+    indice.adicionar_nome("MeuModV2.zip");
+    assert!(indice.contem_slug("ab"));
+    assert!(indice.contem_slug("meu-mod"));
+    assert!(!indice.contem_slug("a"));
+    assert!(!indice.contem_slug("meu"));
+    assert!(!indice.contem_slug(""));
+}
+
+#[test]
+fn agrupa_fontes_preservando_instalacao_e_prioridade_modrinth() {
+    let projeto = |source: &str, title: &str, downloads: u64| -> ProjetoFavorito {
+        serde_json::from_value(serde_json::json!({"source": source, "title": title, "id":title, "type":"mod", "downloads": downloads})).unwrap()
+    };
+    let projetos = [
+        projeto("modrinth", "Outro", 8),
+        projeto("curseforge", "Meu Mod", 5),
+        projeto("modrinth", "Meu-Mod", 4),
+        projeto("modrinth", "Meu Mod", 1),
+    ];
+    let grupos = agrupar_resultados(&projetos, true, |p| p.source == "curseforge");
+    assert_eq!(grupos.len(), 3);
+    assert_eq!((grupos[0].principal, grupos[0].alternativa), (2, Some(1)));
+    assert!(grupos[0].instalado);
+    assert_eq!(grupos[1].principal, 0);
+    assert!(!grupos[1].instalado);
 }

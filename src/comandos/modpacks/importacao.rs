@@ -109,6 +109,7 @@ pub(crate) async fn importar_arquivo_biblioteca(
         requisitos.versao_loader.as_deref(),
         None,
         true,
+        &Default::default(),
     )
     .await?;
     super::instalar_conteudo_zip(

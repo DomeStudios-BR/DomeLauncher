@@ -118,6 +118,7 @@ pub(crate) async fn instalar_modpack_publico(
         requisitos.versao_loader.as_deref(),
         None,
         true,
+        &Default::default(),
     )
     .await?;
     modpacks::instalar_arquivos_em_pasta_com_progresso(
@@ -197,6 +198,7 @@ pub(crate) async fn trocar_versao_modpack_publico(
         ambiente.2.as_deref(),
         antiga.icon.as_deref(),
         true,
+        &Default::default(),
     )
     .await?;
     acompanhamento

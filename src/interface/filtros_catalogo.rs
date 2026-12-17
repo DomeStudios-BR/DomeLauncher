@@ -8,20 +8,38 @@ pub(super) const ORDENACOES: [(&str, &str); 5] = [
     ("recentes", "Mais novos"),
 ];
 
-pub(super) fn correspondem(a: &ProjetoFavorito, b: &ProjetoFavorito) -> bool {
-    fn normalizar(texto: &str) -> String {
-        texto
-            .to_lowercase()
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect()
+pub(super) struct Identidade {
+    tipo: String,
+    fonte: String,
+    slug: String,
+    titulo: String,
+}
+
+impl Identidade {
+    pub(super) fn nova(p: &ProjetoFavorito) -> Self {
+        fn normalizar(texto: &str) -> String {
+            texto
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect()
+        }
+        Self {
+            tipo: p.tipo.clone(),
+            fonte: p.source.clone(),
+            slug: normalizar(&p.slug),
+            titulo: normalizar(&p.title),
+        }
     }
-    a.tipo == b.tipo
-        && a.source != b.source
-        && [(&a.slug, &b.slug), (&a.title, &b.title)]
-            .into_iter()
-            .any(|(a, b)| {
-                let a = normalizar(a);
-                !a.is_empty() && a == normalizar(b)
-            })
+
+    pub(super) fn corresponde(&self, outra: &Self) -> bool {
+        self.tipo == outra.tipo
+            && self.fonte != outra.fonte
+            && ((!self.slug.is_empty() && self.slug == outra.slug)
+                || (!self.titulo.is_empty() && self.titulo == outra.titulo))
+    }
+}
+
+pub(super) fn correspondem(a: &ProjetoFavorito, b: &ProjetoFavorito) -> bool {
+    Identidade::nova(a).corresponde(&Identidade::nova(b))
 }

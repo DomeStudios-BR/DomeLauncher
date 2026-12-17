@@ -49,14 +49,22 @@ e fecha apenas o processo que iniciou. A coleta usa 30 segundos de estabilizaç�
 e uma amostra por segundo (30 por padrão, 90 no exemplo). O resultado da meta
 fica indeterminado se faltar o cache de notícias ou se aparecer swap na coleta.
 Os picos cobrem o período de coleta e excluem a abertura.
+A média de CPU usa o tempo de usuário e de sistema durante a coleta, onde
+100% corresponde a um núcleo. Coletas menores que um segundo não têm média.
 O RSS inclui páginas compartilhadas de bibliotecas e do driver. O PSS divide
 essas páginas entre os processos. A memória anônima é apenas parte do total.
 Compare cada métrica com ela mesma no mesmo sistema e driver.
 
+No Linux com glibc, o launcher limita o alocador a duas arenas antes de iniciar
+o runtime. A configuração explícita do ambiente via `MALLOC_ARENA_MAX` ou
+`GLIBC_TUNABLES=glibc.malloc.arena_max=...` tem prioridade. Para comparar
+com o limite automático da glibc, use `MALLOC_ARENA_MAX=0` no processo de teste.
+
 No Linux com glibc, 22 segundos após a inicialização, o Dome devolve blocos
-livres do alocador e descarta uma vez referências a páginas de código e dados
+livres do alocador e descarta referências a páginas de código e dados
 somente leitura do executável, do driver Vulkan, de LLVM, de libstdc++ e de OpenSSL.
 O intervalo dá tempo para expirar o pool de imagens (6 segundos). O sistema
 pode manter essas páginas no cache de arquivos. A queda de RSS não equivale a
 essa mesma quantidade de RAM física liberada. Ao navegar, o processo pode
 recarregar páginas e manter um RSS maior ao voltar ao Início.
+Após voltar ao Início e aguardar 12 segundos, o Dome pode repetir a limpeza em segundo plano, no máximo uma vez por minuto durante a navegação.

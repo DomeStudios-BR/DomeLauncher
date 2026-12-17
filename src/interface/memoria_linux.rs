@@ -1,7 +1,25 @@
-//! Após a abertura, descarte uma vez as referências a páginas de arquivo
+//! Após a abertura e em repouso no Início, descarte as referências a páginas de arquivo
 //! usadas pelo carregador, compilador gráfico e inicialização de TLS.
 //! O kernel pode mantê-las no cache e remapeá-las sob demanda.
 use std::{ffi::CStr, io::BufRead, ops::Range};
+
+// O catálogo e a decodificação usam vários trabalhadores de curta duração.
+// Limitar as arenas reduz a fragmentação sem afetar o Java ou o auxiliar OAuth.
+pub(super) fn configurar_alocador() {
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some()
+        || std::env::var("GLIBC_TUNABLES").is_ok_and(|opcoes| {
+            opcoes
+                .split(':')
+                .any(|opcao| opcao.starts_with("glibc.malloc.arena_max="))
+        })
+    {
+        return;
+    }
+    // SAFETY: chamada antes de iniciar as threads do runtime e do GPUI.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
 
 struct Mapeamentos {
     pagina: usize,
@@ -114,6 +132,20 @@ pub(super) fn devolver_blocos_livres() {
     unsafe {
         libc::malloc_trim(0);
     }
+}
+
+pub(super) fn apos_navegacao() {
+    // Evite faltas de página repetidas ao alternar rapidamente entre telas.
+    static ULTIMA: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if let Ok(mut ultima) = ULTIMA.lock() {
+        if ultima.is_none_or(|t| t.elapsed().as_secs() >= 60) {
+            *ultima = Some(std::time::Instant::now());
+            drop(ultima);
+            concluir_abertura();
+            return;
+        }
+    }
+    devolver_blocos_livres();
 }
 
 pub(super) fn concluir_abertura() {

@@ -29,7 +29,7 @@ pub(super) fn simbolo(arquivo: &str) -> Option<&'static [u8]> {
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let imagem: Option<&'static [u8]> = match path {
-            "dome.png" => Some(include_bytes!("../../assets/icons/icon.png")),
+            "dome.png" => Some(include_bytes!("../../assets/icons/128x128@2x.png")),
             "grass-block.png" | "campfire.png" => simbolo(path),
             "perfil-banner.png" => Some(include_bytes!("../../assets/perfil-banner.png")),
             "perfil-avatar.svg" => Some(include_bytes!("../../assets/perfil-avatar.svg")),
@@ -178,16 +178,25 @@ fn pixels_miniatura(bytes: &[u8], lado: u32) -> Option<image::DynamicImage> {
 
 fn miniatura(bytes: Vec<u8>, lado: u32) -> Option<Arc<Image>> {
     use std::io::Cursor;
-    if gif(&bytes) {
-        return formato_imagem(bytes);
-    }
     let (w, h) = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .ok()?
         .into_dimensions()
         .ok()?;
-    if w.max(h) <= lado {
+    if w.max(h) <= lado && !gif(&bytes) {
         return formato_imagem(bytes);
+    }
+    if gif(&bytes) && w.max(h) <= lado {
+        // GPUI conserva todos os quadros de Image. Preserve só animações leves.
+        use image::{codecs::gif::GifDecoder, AnimationDecoder, ImageDecoder};
+        let mut decoder = GifDecoder::new(Cursor::new(&bytes)).ok()?;
+        let mut limites = image::Limits::default();
+        limites.max_alloc = Some(16 * 1024 * 1024);
+        decoder.set_limits(limites).ok()?;
+        let maximo = (2 * 1024 * 1024 / (w as usize * h as usize * 4).max(1)).min(256);
+        if decoder.into_frames().take(maximo + 1).count() <= maximo {
+            return formato_imagem(bytes);
+        }
     }
     let reduzida = pixels_miniatura(&bytes, lado)?;
     let mut png = Cursor::new(Vec::new());
@@ -236,11 +245,6 @@ pub(super) fn carregador_miniaturas<K: Send + 'static>(
             (chave, carregar.await)
         })
     }
-}
-
-pub(super) async fn baixar_imagem(url: &str) -> Option<Arc<Image>> {
-    let client = cliente_http_imagens().ok()?;
-    formato_imagem(baixar_bytes_imagem(&client, url).await.ok()?)
 }
 
 pub(super) struct ClienteImagens {
@@ -323,6 +327,13 @@ mod testes {
                 .unwrap();
             let imagem = previa_gif(&bytes, 128).unwrap();
             assert_eq!(imagem.frame_count(), esperado);
+            let mini = miniatura(bytes.clone(), 128).unwrap();
+            assert_eq!(gif(&mini.bytes), total == 3);
+            let reduzida = miniatura(bytes.clone(), 64).unwrap();
+            assert_eq!(
+                image::load_from_memory(&reduzida.bytes).unwrap().width(),
+                64
+            );
             assert_eq!(
                 previa_gif(&bytes, 64).unwrap().as_bytes(0).unwrap().len(),
                 64 * 64 * 4

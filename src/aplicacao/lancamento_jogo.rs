@@ -383,12 +383,7 @@ async fn launch_instance_com_opcoes(
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-
-        // Garante que o Minecraft permaneça aberto mesmo após fechar o launcher.
-        const DETACHED_PROCESS: u32 = 0x00000008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
-        comando_java.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        destacar_jogo_windows(&mut comando_java);
 
         processo_iniciado = match comando_java.spawn() {
             Ok(child) => child,
@@ -431,6 +426,67 @@ async fn launch_instance_com_opcoes(
     state.iniciar_monitoramento_processo(&id, processo_iniciado, app, sessao_logs);
 
     Ok(())
+}
+
+#[cfg(windows)]
+fn destacar_jogo_windows(comando: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x00000008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+    comando.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+}
+
+#[test]
+fn jogo_sobrevive_ao_encerramento_do_launcher() {
+    use std::process::{Command, Stdio};
+    const FASE: &str = "DOME_TESTE_ENCERRAMENTO";
+    let executar = || {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.arg("jogo_sobrevive_ao_encerramento_do_launcher");
+        cmd
+    };
+    match std::env::var(FASE).as_deref() {
+        Ok("jogo") => {
+            for _ in 0..200 {
+                if std::path::Path::new("encerrado").exists() {
+                    std::fs::write("ativo", []).unwrap();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        Ok("launcher") => {
+            let mut cmd = executar();
+            separar_processo_jogo(&mut cmd);
+            #[cfg(windows)]
+            destacar_jogo_windows(&mut cmd);
+            // O processo intermediário encerra sem aguardar o jogo.
+            #[allow(clippy::zombie_processes)]
+            let _jogo = cmd
+                .env(FASE, "jogo")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+        }
+        _ => {
+            let pasta = tempfile::tempdir().unwrap();
+            assert!(executar()
+                .current_dir(pasta.path())
+                .env(FASE, "launcher")
+                .status()
+                .unwrap()
+                .success());
+            std::fs::write(pasta.path().join("encerrado"), []).unwrap();
+            for _ in 0..200 {
+                if pasta.path().join("ativo").exists() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("O processo do jogo não respondeu após o encerramento");
+        }
+    }
 }
 
 fn separar_processo_jogo(comando: &mut std::process::Command) {

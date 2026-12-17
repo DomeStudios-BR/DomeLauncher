@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::Image;
+use gpui::RenderImage;
 use serde::Deserialize;
 
 use crate::{
@@ -65,7 +65,7 @@ pub(super) struct ImagemGaleria {
     pub title: Option<String>,
     pub description: Option<String>,
     #[serde(skip)]
-    pub imagem: Option<Arc<Image>>,
+    pub imagem: Option<Arc<RenderImage>>,
 }
 
 #[derive(Clone, Deserialize)]

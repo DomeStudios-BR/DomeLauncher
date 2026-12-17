@@ -461,20 +461,20 @@ pub async fn instalar_modpack_dome(
     validar_id(&projeto_id)?;
     validar_id(&versao_id)?;
     let base = normalizar_base_modpacks(&api_base_url)?;
-    let projeto = gerenciar_modpacks_dome(
-        base.clone(),
-        "detalhes".into(),
-        Some(projeto_id.clone()),
-        None,
-    )
-    .await?;
-    let versoes = gerenciar_modpacks_dome(
-        base.clone(),
-        "versoes".into(),
-        Some(projeto_id.clone()),
-        None,
-    )
-    .await?;
+    let (projeto, versoes) = tokio::try_join!(
+        gerenciar_modpacks_dome(
+            base.clone(),
+            "detalhes".into(),
+            Some(projeto_id.clone()),
+            None
+        ),
+        gerenciar_modpacks_dome(
+            base.clone(),
+            "versoes".into(),
+            Some(projeto_id.clone()),
+            None
+        ),
+    )?;
     let versao = versoes
         .as_array()
         .and_then(|lista| lista.iter().find(|item| item["id"] == versao_id))
@@ -504,7 +504,9 @@ pub async fn instalar_modpack_dome(
             )
         })
         .transpose()?;
-    let resposta = criar_cliente_http_launcher()?
+    let download = acompanhamento.faixa(5, 40);
+    download.informar("Baixando modpack Dome", 0, 1);
+    let resposta = super::criar_cliente_http_transferencia()?
         .get(format!(
             "{base}/api/launcher/modpacks/{projeto_id}/versoes/{versao_id}/arquivo"
         ))
@@ -520,9 +522,10 @@ pub async fn instalar_modpack_dome(
         .map_err(|e| e.to_string())?;
     let caminho = pasta.join(format!("{}.dome", uuid::Uuid::new_v4()));
     let _temporario = pacotes_sociais::Temporario(caminho.clone());
-    let mut arquivo = tokio::fs::File::create(&caminho)
+    let arquivo = tokio::fs::File::create(&caminho)
         .await
         .map_err(|e| e.to_string())?;
+    let mut arquivo = tokio::io::BufWriter::with_capacity(128 * 1024, arquivo);
     let total_bytes = resposta.content_length().unwrap_or(0);
     let mut stream = resposta.bytes_stream();
     let mut hash = Sha512::new();
@@ -530,9 +533,7 @@ pub async fn instalar_modpack_dome(
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| e.without_url().to_string())?;
         tamanho += chunk.len() as u64;
-        acompanhamento
-            .faixa(5, 40)
-            .informar("Baixando modpack Dome", tamanho, total_bytes);
+        download.informar_download("Baixando modpack Dome", tamanho, total_bytes);
         if tamanho > LIMITE_PUBLICACAO {
             return Err("Download excede o limite do beta.".into());
         }
@@ -547,9 +548,7 @@ pub async fn instalar_modpack_dome(
         return Err("A integridade do download não confere.".into());
     }
     let raiz = state.caminho_instancias()?.join(".social-staging");
-    acompanhamento
-        .faixa(5, 40)
-        .concluir("Preparando Minecraft e loader");
+    acompanhamento.faixa(5, 40).concluir("Validando pacote");
     std::fs::create_dir_all(&raiz).map_err(|e| e.to_string())?;
     let pasta_preparacao = raiz.join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&pasta_preparacao).map_err(|e| e.to_string())?;
@@ -563,6 +562,7 @@ pub async fn instalar_modpack_dome(
     let resultado = crate::aplicacao::importacao_exportacao::importar_instancia_social_em_estado(
         caminho.to_string_lossy().into(),
         &estado_preparacao,
+        acompanhamento.faixa(40, 60),
     )
     .await?;
     let mut preparada = crate::comandos::instancia_sistema::obter_instancia_por_id(
@@ -582,6 +582,7 @@ pub async fn instalar_modpack_dome(
         &caminho,
         &preparada.path,
         &crate::launcher::pasta_cache_social(),
+        &acompanhamento.faixa(60, 80),
     )
     .await?;
     acompanhamento

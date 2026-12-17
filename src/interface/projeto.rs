@@ -138,14 +138,31 @@ impl Launcher {
             Pagina::Projeto(projeto) => self.preparar_projeto(*projeto, None, cx),
             Pagina::VersaoModpack(id) => {
                 if !self.preparar_projeto_modpack(&id, cx) {
-                    self.limpar_projeto();
+                    self.limpar_projeto(cx);
                 }
             }
-            _ => self.limpar_projeto(),
+            _ => self.limpar_projeto(cx),
         }
     }
 
-    fn limpar_projeto(&mut self) {
+    fn liberar_galeria(&mut self, cx: &mut Context<Self>) {
+        if let Some(Ok(dados)) = &mut self.projeto.metadados {
+            for foto in &mut dados.gallery {
+                if let Some(imagem) = foto.imagem.take() {
+                    cx.defer(move |app| app.drop_image(imagem, None));
+                }
+            }
+        }
+    }
+
+    fn limpar_projeto(&mut self, cx: &mut Context<Self>) {
+        self.liberar_galeria(cx);
+        self.projeto.metadados = None;
+        self.projeto.icone = None;
+        self.projeto.versoes = None;
+        self.projeto.changelog = None;
+        self.projeto.relacionados = None;
+        self.projeto.instalados = Vec::new();
         self.projeto.projeto = None;
         self.projeto.alvo_modpack = None;
         self.projeto.confirmacao_modpack = None;
@@ -158,6 +175,7 @@ impl Launcher {
         alvo_modpack: Option<AlvoModpack>,
         cx: &mut Context<Self>,
     ) {
+        self.liberar_galeria(cx);
         let destino = match self.anteriores.last() {
             Some(Pagina::BuscaInstancia(id)) => Some(id.clone()),
             _ => None,
@@ -285,6 +303,9 @@ impl Launcher {
     }
 
     fn carregar_aba_projeto(&mut self, cx: &mut Context<Self>) {
+        if self.projeto.aba != Aba::Galeria {
+            self.liberar_galeria(cx);
+        }
         let tela = &mut self.projeto;
         let Some(projeto) = tela.projeto.clone() else {
             return;
@@ -304,24 +325,31 @@ impl Launcher {
                     .filter(|(_, imagem)| imagem.imagem.is_none())
                     .map(|(indice, imagem)| (indice, imagem.url.clone()))
                     .collect();
-                let executor = self.runtime.clone();
+                let carregar = assets::carregador_miniaturas(self.runtime.clone(), 640);
                 cx.spawn(async move |tela, cx| {
                     use futures::StreamExt;
                     let mut imagens = futures::stream::iter(imagens)
-                        .map(|(indice, url)| {
-                            executor
-                                .spawn(async move { (indice, assets::baixar_imagem(&url).await) })
-                        })
-                        .buffer_unordered(4);
-                    while let Some(Ok((indice, imagem))) = imagens.next().await {
-                        let _ = tela.update(cx, |tela, cx| {
-                            if tela.projeto.geracao == geracao {
-                                if let Some(Ok(metadados)) = &mut tela.projeto.metadados {
-                                    metadados.gallery[indice].imagem = imagem;
-                                    cx.notify();
-                                }
+                        .map(carregar)
+                        .buffer_unordered(2);
+                    while let Some(resultado) = imagens.next().await {
+                        let ativo = tela.update(cx, |tela, cx| {
+                            if tela.projeto.geracao != geracao
+                                || tela.projeto.consulta_aba != consulta
+                                || tela.projeto.aba != Aba::Galeria
+                            {
+                                return false;
                             }
+                            if let (Some(Ok(dados)), Ok((indice, Some(imagem)))) =
+                                (&mut tela.projeto.metadados, resultado)
+                            {
+                                dados.gallery[indice].imagem = Some(imagem);
+                                cx.notify();
+                            }
+                            true
                         });
+                        if !matches!(ativo, Ok(true)) {
+                            break;
+                        }
                     }
                 })
                 .detach();

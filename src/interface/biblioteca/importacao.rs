@@ -31,7 +31,7 @@ pub(in crate::interface) struct Importacao {
 }
 
 impl Importacao {
-    pub(super) fn em_curso(&self) -> bool {
+    pub(in crate::interface) fn em_curso(&self) -> bool {
         !self.fila.is_empty() || self.arquivo.is_some()
     }
     pub(super) fn rotulo(&self) -> String {

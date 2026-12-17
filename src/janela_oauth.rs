@@ -147,7 +147,16 @@ pub fn executar() -> anyhow::Result<()> {
     );
 
     let mut eventos = EventLoopBuilder::<Evento>::with_user_event().build();
-    let janela = WindowBuilder::new()
+    let janela = WindowBuilder::new();
+    #[cfg(windows)]
+    let janela = {
+        use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
+        let icone = tao::window::Icon::from_resource(1, None).ok();
+        janela
+            .with_window_icon(icone.clone())
+            .with_taskbar_icon(icone)
+    };
+    let janela = janela
         .with_title(pedido.provedor.titulo())
         .with_inner_size(LogicalSize::new(500., pedido.provedor.altura()))
         .build(&eventos)?;

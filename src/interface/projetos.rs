@@ -209,7 +209,7 @@ pub(super) struct TelaProjetos {
     detalhes: Option<String>,
     confirmacao: Option<Confirmacao>,
     modal: bool,
-    ocupado: bool,
+    pub(super) ocupado: bool,
     aviso: Option<String>,
     erro: Option<String>,
     consulta: u64,

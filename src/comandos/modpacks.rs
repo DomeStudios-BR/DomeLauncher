@@ -10,6 +10,7 @@ pub mod requisitos;
 
 fn cliente_modpack() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .read_timeout(std::time::Duration::from_secs(30))
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(180))
         .user_agent("DomeLauncher/1.0 (+https://domestudios.com.br)")
@@ -141,7 +142,52 @@ pub(crate) const PASTAS_CONTEUDO_MODPACK: [&str; 7] = [
     "kubejs",
     "scripts",
 ];
-const LIMITE_DOWNLOADS_MODPACK: usize = 32;
+const LIMITE_DOWNLOADS_MODPACK: usize = 12;
+
+async fn salvar_download(
+    mut resposta: reqwest::Response,
+    destino: &Path,
+    hash: Option<&(String, String)>,
+    contador: &super::progresso_operacao::ContadorArquivos,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    let pasta = destino.parent().ok_or("Destino sem pasta.")?;
+    let (arquivo, temporario) = tempfile::NamedTempFile::new_in(pasta)
+        .map_err(|e| e.to_string())?
+        .into_parts();
+    let mut saida =
+        tokio::io::BufWriter::with_capacity(128 * 1024, tokio::fs::File::from_std(arquivo));
+    let mut sha1 = sha1::Sha1::new();
+    let mut sha512 = sha2::Sha512::new();
+    let usa_sha1 = hash.is_some_and(|(algoritmo, _)| algoritmo == "sha1");
+    while let Some(bytes) = resposta
+        .chunk()
+        .await
+        .map_err(|e| e.without_url().to_string())?
+    {
+        if usa_sha1 {
+            sha1.update(&bytes);
+        } else if hash.is_some() {
+            sha512.update(&bytes);
+        }
+        saida.write_all(&bytes).await.map_err(|e| e.to_string())?;
+        contador.receber(bytes.len());
+    }
+    saida.flush().await.map_err(|e| e.to_string())?;
+    drop(saida);
+    if let Some((_, esperado)) = hash {
+        let obtido = if usa_sha1 {
+            format!("{:x}", sha1.finalize())
+        } else {
+            format!("{:x}", sha512.finalize())
+        };
+        if !obtido.eq_ignore_ascii_case(esperado) {
+            return Err("A integridade do arquivo não confere.".into());
+        }
+    }
+    temporario.persist(destino).map_err(|e| e.error.to_string())
+}
 
 pub(crate) fn caminho_conteudo_permitido(caminho: &str) -> bool {
     let primeiro = caminho.split('/').next().unwrap_or_default();
@@ -704,97 +750,56 @@ async fn instalar_conteudo_zip(
 
     // Baixar mods em paralelo
     use futures::stream::{self, StreamExt};
-    let concluidos = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let total_downloads = arquivos_para_baixar.len() as u64;
-
-    let download_tasks: Vec<_> = arquivos_para_baixar
+    let contador = super::progresso_operacao::ContadorArquivos::novo(
+        progresso.faixa(50, 95),
+        arquivos_para_baixar.len(),
+        "Baixando arquivos",
+    );
+    let contador = &contador;
+    let download_tasks = arquivos_para_baixar
         .iter()
         .map(|(url, filename, path)| {
-            let client = client.clone();
-            let url = url.clone();
-            let filename = filename.clone();
-            let path = path.clone();
-            let hash_esperado = hashes_arquivos.get(&path).cloned();
-            let instance_path = instance_path.clone();
-            let concluidos = concluidos.clone();
-            let progresso_download = progresso.faixa(50, 95);
-
+            let client = &client;
+            let hash_esperado = hashes_arquivos.get(path);
+            let instance_path = &instance_path;
             async move {
-                // Determinar pasta de destino (mods, resourcepacks, etc)
-                super::social_launcher::pacotes_sociais::validar_nome(&path)?;
-                if !caminho_conteudo_permitido(&path) {
+                super::social_launcher::pacotes_sociais::validar_nome(path)?;
+                if !caminho_conteudo_permitido(path) {
                     return Err(format!("Destino não permitido no modpack: {path}"));
                 }
-                let dest_path = instance_path.join(&path);
+                let dest_path = instance_path.join(path);
                 let dest_folder = dest_path.parent().ok_or("Arquivo sem pasta de destino.")?;
-                std::fs::create_dir_all(dest_folder).map_err(|e| e.to_string())?;
-
+                tokio::fs::create_dir_all(dest_folder)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let mut ultima_falha = String::new();
                 for tentativa in 1..=2 {
-                    match client.get(&url).send().await {
-                        Ok(response) => {
-                            if !response.status().is_success() {
-                                ultima_falha = format!("HTTP {}", response.status());
-                            } else {
-                                match response.bytes().await {
-                                    Ok(bytes) => {
-                                        if let Some((algoritmo, esperado)) = &hash_esperado {
-                                            let obtido = if algoritmo == "sha1" {
-                                                format!("{:x}", sha1::Sha1::digest(&bytes))
-                                            } else {
-                                                format!("{:x}", sha2::Sha512::digest(&bytes))
-                                            };
-                                            if !obtido.eq_ignore_ascii_case(esperado) {
-                                                return Err(format!(
-                                                    "A integridade de {filename} não confere."
-                                                ));
-                                            }
-                                        }
-                                        if let Err(e) = std::fs::write(&dest_path, &bytes) {
-                                            ultima_falha = format!("erro ao salvar arquivo: {}", e);
-                                        } else {
-                                            println!(
-                                                "[install_modpack_files] Baixado: {}",
-                                                filename
-                                            );
-                                            let atual = concluidos
-                                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                                                + 1;
-                                            progresso_download.informar(
-                                                "Baixando arquivos do modpack",
-                                                atual,
-                                                total_downloads,
-                                            );
-                                            return Ok::<(), String>(());
-                                        }
-                                    }
-                                    Err(e) => {
-                                        ultima_falha = format!("erro ao ler bytes: {}", e);
-                                    }
-                                }
-                            }
+                    let resultado = match client
+                        .get(url)
+                        .send()
+                        .await
+                        .and_then(reqwest::Response::error_for_status)
+                    {
+                        Ok(resposta) => {
+                            salvar_download(resposta, &dest_path, hash_esperado, contador).await
                         }
-                        Err(e) => {
-                            ultima_falha = e.to_string();
+                        Err(erro) => Err(erro.without_url().to_string()),
+                    };
+                    match resultado {
+                        Ok(()) => {
+                            contador.concluir_arquivo();
+                            return Ok::<(), String>(());
                         }
+                        Err(erro) => ultima_falha = erro,
                     }
-
                     if tentativa < 2 {
                         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
                     }
                 }
-
-                println!(
-                    "[install_modpack_files] Falha ao baixar {}: {}",
-                    filename, ultima_falha
-                );
-                Err(format!(
-                    "Falha ao baixar {} ({}): {}",
-                    filename, url, ultima_falha
-                ))
+                Err(format!("Falha ao baixar {filename}: {ultima_falha}"))
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
 
     // Executar downloads em paralelo
     let resultados_download = stream::iter(download_tasks)
@@ -972,6 +977,41 @@ mod testes {
     use super::{
         montar_url_cdn_curseforge, requisitos::RequisitosModpack, validar_requisitos_instancia,
     };
+
+    #[tokio::test]
+    async fn download_so_substitui_destino_depois_de_validar_hash() {
+        use sha2::Digest;
+        let pasta = tempfile::tempdir().unwrap();
+        let destino = pasta.path().join("mod.jar");
+        std::fs::write(&destino, b"original").unwrap();
+        let contador = crate::comandos::progresso_operacao::ContadorArquivos::novo(
+            Default::default(),
+            1,
+            "Teste",
+        );
+        let dados = vec![7u8; 300_000];
+        let resposta = || reqwest::Response::from(gpui::http_client::Response::new(dados.clone()));
+        let invalido = ("sha1".into(), "incorreto".into());
+        assert!(
+            super::salvar_download(resposta(), &destino, Some(&invalido), &contador)
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&destino).unwrap(), b"original");
+        assert_eq!(pasta.path().read_dir().unwrap().count(), 1);
+        for hash in [
+            ("sha1".into(), format!("{:x}", sha1::Sha1::digest(&dados))),
+            (
+                "sha512".into(),
+                format!("{:x}", sha2::Sha512::digest(&dados)),
+            ),
+        ] {
+            super::salvar_download(resposta(), &destino, Some(&hash), &contador)
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read(&destino).unwrap(), dados);
+        }
+    }
 
     #[tokio::test]
     async fn importa_conteudo_da_raiz_e_overrides_sem_descartar_mundos() {

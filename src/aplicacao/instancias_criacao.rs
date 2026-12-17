@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -400,13 +398,14 @@ pub(super) async fn install_forge_loader(
             .await
             .map_err(|e| format!("Erro ao obter Java para instalador Forge: {}", e))?;
 
-    let mut comando_instalador = std::process::Command::new(&java_cli);
+    let mut comando_instalador = tokio::process::Command::new(&java_cli);
     #[cfg(target_os = "windows")]
     comando_instalador.creation_flags(CREATE_NO_WINDOW);
     let output = comando_instalador
         .args(["-jar", instalador_str, "--installClient", instance_str])
         .current_dir(instance_path)
         .output()
+        .await
         .map_err(|e| {
             format!(
                 "Erro ao executar instalador Forge com '{}': {}",
@@ -607,13 +606,14 @@ pub(super) async fn install_neoforge_loader(
             .await
             .map_err(|e| format!("Erro ao obter Java para instalador NeoForge: {}", e))?;
 
-    let mut comando_instalador = std::process::Command::new(&java_cli);
+    let mut comando_instalador = tokio::process::Command::new(&java_cli);
     #[cfg(target_os = "windows")]
     comando_instalador.creation_flags(CREATE_NO_WINDOW);
     let output = comando_instalador
         .args(["-jar", installer_str, "--installClient", instance_str])
         .current_dir(instance_path)
         .output()
+        .await
         .map_err(|e| {
             format!(
                 "Erro ao executar instalador NeoForge com '{}': {}",

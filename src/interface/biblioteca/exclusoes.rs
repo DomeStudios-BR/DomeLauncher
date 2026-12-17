@@ -45,6 +45,10 @@ impl Pedido {
 }
 
 impl Exclusoes {
+    pub(in crate::interface) fn em_curso(&self) -> bool {
+        self.pedidos.iter().any(Pedido::pendente)
+    }
+
     pub(in crate::interface) fn reservada(&self, id: &str) -> bool {
         self.pedidos
             .iter()

@@ -26,6 +26,10 @@ pub(super) struct Instalacao {
 }
 
 impl Instalacao {
+    pub(super) fn em_curso(&self) -> bool {
+        self.cancelamento.is_some()
+    }
+
     pub(super) fn cancelar(&self) {
         if let Some(cancelamento) = &self.cancelamento {
             cancelamento.cancel();

@@ -35,7 +35,39 @@ pub(crate) async fn obter_conteudo_instalado_detalhado(
     content_type: String,
     state: &LauncherState,
 ) -> Result<Vec<ConteudoInstaladoDetalhado>, String> {
-    let instancia = obter_instancia_por_id(state, &instance_id)?;
+    let estado = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let (pasta, nomes) = listar_instalados(&instance_id, &content_type, &estado)?;
+        let tipo = content_type.trim().to_lowercase();
+        let mut conteudos: Vec<_> = nomes
+            .into_iter()
+            .map(|item| {
+                let mut conteudo =
+                    inspecionar_conteudo(&pasta.join(&item.file_name), &item.file_name, &tipo);
+                conteudo.identificacao = item.identificacao;
+                conteudo
+            })
+            .collect();
+        conteudos.sort_by_cached_key(|conteudo| conteudo.name.to_lowercase());
+        Ok(conteudos)
+    })
+    .await
+    .map_err(|e| format!("Falha ao inspecionar conteúdo instalado: {e}"))?
+}
+
+pub(crate) struct ArquivoInstalado {
+    pub file_name: String,
+    pub identificacao: Option<super::identificacao_mods::ModIdentificado>,
+}
+
+// A busca precisa só dos nomes e dos vínculos. Não abra cada JAR para
+// extrair ícones e dependências que só aparecem na tela da instância.
+pub(crate) fn listar_instalados(
+    instance_id: &str,
+    content_type: &str,
+    state: &LauncherState,
+) -> Result<(std::path::PathBuf, Vec<ArquivoInstalado>), String> {
+    let instancia = obter_instancia_por_id(state, instance_id)?;
     let tipo = content_type.trim().to_lowercase();
     let (pasta, aceita_diretorio) = match tipo.as_str() {
         "mods" => ("mods", false),
@@ -48,32 +80,28 @@ pub(crate) async fn obter_conteudo_instalado_detalhado(
     let caminho_instancia = validar_caminho_dentro_raiz(&raiz, &instancia.path)?;
     let caminho_pasta = caminho_instancia.join(pasta);
     if !caminho_pasta.is_dir() {
-        return Ok(Vec::new());
+        return Ok((caminho_pasta, Vec::new()));
     }
 
-    tokio::task::spawn_blocking(move || {
-        let mut conteudos = listar_conteudo_da_pasta(&caminho_pasta, &tipo, aceita_diretorio)?;
-        let nomes = conteudos
-            .iter()
-            .map(|item| item.file_name.clone())
-            .collect::<Vec<_>>();
-        let mut identificacoes =
-            super::identificacao_mods::restaurar_identificacoes(&caminho_instancia, pasta, &nomes);
-        for conteudo in &mut conteudos {
-            conteudo.identificacao = identificacoes.remove(&conteudo.file_name);
-        }
-        Ok(conteudos)
-    })
-    .await
-    .map_err(|e| format!("Falha ao inspecionar conteúdo instalado: {}", e))?
+    let nomes = nomes_instalados(&caminho_pasta, &tipo, aceita_diretorio)?;
+    let mut identificacoes =
+        super::identificacao_mods::restaurar_identificacoes(&caminho_instancia, pasta, &nomes);
+    let arquivos = nomes
+        .into_iter()
+        .map(|file_name| ArquivoInstalado {
+            identificacao: identificacoes.remove(&file_name),
+            file_name,
+        })
+        .collect();
+    Ok((caminho_pasta, arquivos))
 }
 
-fn listar_conteudo_da_pasta(
+fn nomes_instalados(
     caminho_pasta: &std::path::Path,
     tipo: &str,
     aceita_diretorio: bool,
-) -> Result<Vec<ConteudoInstaladoDetalhado>, String> {
-    let mut conteudos = std::fs::read_dir(caminho_pasta)
+) -> Result<Vec<String>, String> {
+    let nomes = std::fs::read_dir(caminho_pasta)
         .map_err(|e| format!("Erro ao ler conteúdo instalado: {}", e))?
         .flatten()
         .filter_map(|entrada| {
@@ -90,12 +118,25 @@ fn listar_conteudo_da_pasta(
                 return None;
             }
 
-            Some(inspecionar_conteudo(&caminho, &nome_arquivo, tipo))
+            Some(nome_arquivo)
         })
-        .collect::<Vec<_>>();
+        .collect();
+    Ok(nomes)
+}
 
-    conteudos.sort_by_key(|conteudo| conteudo.name.to_lowercase());
-    Ok(conteudos)
+#[test]
+fn busca_lista_arquivos_desativados_sem_inspecionar_conteudo() {
+    let temp = tempfile::tempdir().unwrap();
+    for nome in ["a.jar", "b.JAR.disabled", "c.zip", "d.txt"] {
+        std::fs::write(temp.path().join(nome), []).unwrap();
+    }
+    std::fs::create_dir(temp.path().join("pasta")).unwrap();
+    let mut mods = nomes_instalados(temp.path(), "mods", false).unwrap();
+    mods.sort();
+    assert_eq!(mods, ["a.jar", "b.JAR.disabled"]);
+    let mut packs = nomes_instalados(temp.path(), "resourcepacks", true).unwrap();
+    packs.sort();
+    assert_eq!(packs, ["c.zip", "pasta"]);
 }
 
 fn inspecionar_conteudo(

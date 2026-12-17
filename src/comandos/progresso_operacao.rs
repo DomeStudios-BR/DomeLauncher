@@ -63,8 +63,63 @@ impl Acompanhamento {
         });
     }
 
+    pub fn informar_download(&self, etapa: &str, bytes: u64, total: u64) {
+        if total == 0 {
+            self.informar(&format!("{etapa} · {} MB", bytes / 1_000_000), 0, 1);
+        } else {
+            self.informar(etapa, bytes, total);
+        }
+    }
+
     pub fn concluir(&self, etapa: &str) {
         self.informar(etapa, 1, 1);
+    }
+}
+
+// A fração inteira pode não mudar por dezenas de arquivos. Mostre também
+// os bytes recebidos, limitando as notificações enviadas para a interface.
+pub(crate) struct ContadorArquivos {
+    progresso: Acompanhamento,
+    total: usize,
+    etapa: &'static str,
+    estado: Mutex<(usize, u64, std::time::Instant)>,
+}
+
+impl ContadorArquivos {
+    pub fn novo(progresso: Acompanhamento, total: usize, etapa: &'static str) -> Self {
+        progresso.informar(&format!("{etapa} (0/{total})"), 0, total as u64);
+        Self {
+            progresso,
+            total,
+            etapa,
+            estado: Mutex::new((0, 0, std::time::Instant::now())),
+        }
+    }
+
+    pub fn receber(&self, bytes: usize) {
+        self.atualizar(0, bytes);
+    }
+
+    pub fn concluir_arquivo(&self) {
+        self.atualizar(1, 0);
+    }
+
+    fn atualizar(&self, arquivos: usize, bytes: usize) {
+        let Ok(mut estado) = self.estado.lock() else {
+            return;
+        };
+        estado.0 += arquivos;
+        estado.1 += bytes as u64;
+        if estado.0 < self.total && estado.2.elapsed().as_millis() < 150 {
+            return;
+        }
+        estado.2 = std::time::Instant::now();
+        let mut etapa = format!("{} ({}/{})", self.etapa, estado.0, self.total);
+        if estado.1 > 0 {
+            etapa.push_str(&format!(" · {:.1} MB", estado.1 as f64 / 1_000_000.));
+        }
+        self.progresso
+            .informar(&etapa, estado.0 as u64, self.total as u64);
     }
 }
 
@@ -84,7 +139,7 @@ pub(crate) async fn ler_download(
     while let Some(parte) = partes.next().await {
         let parte = parte.map_err(|e| e.without_url().to_string())?;
         bytes.extend_from_slice(&parte);
-        acompanhamento.informar(etapa, bytes.len() as u64, total);
+        acompanhamento.informar_download(etapa, bytes.len() as u64, total);
     }
     acompanhamento.concluir(etapa);
     Ok(bytes)
@@ -93,6 +148,32 @@ pub(crate) async fn ler_download(
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn download_sem_tamanho_mostra_bytes_sem_inventar_porcentagem() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let download = Acompanhamento::novo(Some(tx)).faixa(5, 40);
+        download.informar_download("Baixando", 1_000_000, 0);
+        download.informar_download("Baixando", 1_005_000, 0);
+        download.informar_download("Baixando", 2_000_000, 0);
+        assert_eq!(rx.try_recv().unwrap().porcentagem, 5);
+        assert_eq!(rx.try_recv().unwrap().etapa, "Baixando · 2 MB");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn contador_agrupa_eventos_e_sempre_informa_o_ultimo_arquivo() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let progresso = Acompanhamento::novo(Some(tx)).faixa(60, 80);
+        let contador = ContadorArquivos::novo(progresso, 2, "Restaurando");
+        contador.receber(1_500_000);
+        contador.concluir_arquivo();
+        contador.concluir_arquivo();
+        assert_eq!(rx.try_recv().unwrap().porcentagem, 60);
+        let fim = std::iter::from_fn(|| rx.try_recv().ok()).last().unwrap();
+        assert_eq!(fim.porcentagem, 80);
+        assert_eq!(fim.etapa, "Restaurando (2/2) · 1.5 MB");
+    }
 
     #[test]
     fn mantem_progresso_crescente_e_reserva_cem_para_conclusao() {

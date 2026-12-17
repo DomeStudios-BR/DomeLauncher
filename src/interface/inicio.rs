@@ -97,7 +97,7 @@ impl Launcher {
                     EstadoNoticias::Pronto(noticias)
                 };
                 cx.notify();
-                assets::carregador_miniaturas(tela.runtime.clone(), 512)
+                assets::carregador_miniaturas(tela.runtime.clone(), 448)
             });
             if let Ok(carregar) = carregador {
                 use futures::StreamExt;
@@ -117,7 +117,9 @@ impl Launcher {
                                     }
                                 }
                                 noticia.imagem = Some(imagem);
-                                cx.notify();
+                                if tela.pagina == super::Pagina::Inicio || tela.artigo.is_some() {
+                                    cx.notify();
+                                }
                             }
                         }
                     });

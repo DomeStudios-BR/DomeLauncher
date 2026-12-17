@@ -1,6 +1,6 @@
 [package]
 name = "dome-launcher"
-version = "0.5.0-beta.2"
+version = "0.5.0-beta.3"
 description = "Launcher desktop da Dome Studios para Minecraft"
 authors = ["Dome Studios"]
 edition = "2021"
@@ -114,10 +114,12 @@ excludedLibs = ["libwayland-client.so*"]
 installerIcon = "assets/icons/icon.ico"
 
 [build-dependencies]
+embed-resource = "=3.0.6"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release.package.dome-launcher]
 opt-level = "s"
+strip = "symbols"
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2"
@@ -129,3 +131,7 @@ debug = 1
 
 [profile.dev.package.taffy]
 opt-level = 2
+
+# O Hardium3 exige verificar quase 1 GB com SHA-256 e SHA-512.
+[profile.dev.package.sha2]
+opt-level = 3

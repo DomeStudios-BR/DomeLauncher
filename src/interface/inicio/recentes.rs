@@ -142,7 +142,7 @@ impl Launcher {
             .iter()
             .filter(|i| i.last_played.is_some())
             .collect();
-        instancias.sort_by_key(|i| {
+        instancias.sort_by_cached_key(|i| {
             std::cmp::Reverse(
                 i.last_played
                     .as_deref()

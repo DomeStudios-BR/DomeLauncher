@@ -1025,6 +1025,7 @@ fn gerar_candidatos_versao_fabric(sugestao: &str, versao_minecraft: &str) -> Vec
     candidatos
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn criar_instancia_base_importada(
     state: &LauncherState,
     nome_instancia: &str,
@@ -1033,6 +1034,7 @@ pub(crate) async fn criar_instancia_base_importada(
     loader_version: Option<&str>,
     icone_origem: Option<&str>,
     baixar_arquivos_jogo: bool,
+    progresso: &crate::comandos::progresso_operacao::Acompanhamento,
 ) -> Result<Instance, String> {
     let client = reqwest::Client::new();
     let res = client
@@ -1070,7 +1072,29 @@ pub(crate) async fn criar_instancia_base_importada(
     let loader_normalizado = detectar_loader_normalizado(loader_type);
     let loader_exige_arquivos = matches!(loader_normalizado.as_deref(), Some("forge" | "neoforge"));
     if baixar_arquivos_jogo || loader_exige_arquivos {
-        super::instancias_criacao::download_instance_files(&instance_path, &details).await?;
+        super::downloads_instancias::download_instance_files_com_progresso(
+            &instance_path,
+            &details,
+            &progresso.faixa(0, 85),
+        )
+        .await?;
+    }
+    async fn acompanhar_loader<F: std::future::Future>(
+        progresso: &crate::comandos::progresso_operacao::Acompanhamento,
+        nome: &str,
+        tarefa: F,
+    ) -> F::Output {
+        let inicio = std::time::Instant::now();
+        progresso.informar(&format!("Instalando {nome}"), 85, 100);
+        tokio::pin!(tarefa);
+        loop {
+            tokio::select! {
+                resultado = &mut tarefa => return resultado,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
+                    progresso.informar(&format!("Instalando {nome} · {} s", inicio.elapsed().as_secs()), 85, 100);
+                }
+            }
+        }
     }
 
     let version_manifest_path = instance_path.join("version_manifest.json");
@@ -1082,10 +1106,14 @@ pub(crate) async fn criar_instancia_base_importada(
             let versao_loader =
                 resolver_versao_loader_importacao("forge", versao_minecraft, loader_version)
                     .await?;
-            super::instancias_criacao::install_forge_loader(
-                &instance_path,
-                versao_minecraft,
-                &versao_loader,
+            acompanhar_loader(
+                progresso,
+                "Forge",
+                super::instancias_criacao::install_forge_loader(
+                    &instance_path,
+                    versao_minecraft,
+                    &versao_loader,
+                ),
             )
             .await?;
             (
@@ -1098,10 +1126,14 @@ pub(crate) async fn criar_instancia_base_importada(
             let versao_loader =
                 resolver_versao_loader_importacao("fabric", versao_minecraft, loader_version)
                     .await?;
-            super::instancias_criacao::install_fabric_loader(
-                &instance_path,
-                versao_minecraft,
-                &versao_loader,
+            acompanhar_loader(
+                progresso,
+                "Fabric",
+                super::instancias_criacao::install_fabric_loader(
+                    &instance_path,
+                    versao_minecraft,
+                    &versao_loader,
+                ),
             )
             .await?;
             (
@@ -1114,10 +1146,14 @@ pub(crate) async fn criar_instancia_base_importada(
             let versao_loader =
                 resolver_versao_loader_importacao("neoforge", versao_minecraft, loader_version)
                     .await?;
-            super::instancias_criacao::install_neoforge_loader(
-                &instance_path,
-                versao_minecraft,
-                &versao_loader,
+            acompanhar_loader(
+                progresso,
+                "NeoForge",
+                super::instancias_criacao::install_neoforge_loader(
+                    &instance_path,
+                    versao_minecraft,
+                    &versao_loader,
+                ),
             )
             .await?;
             (
@@ -1287,6 +1323,7 @@ pub(crate) async fn importar_instancias_externas(
             instancia.loader_version.as_deref(),
             instancia.icone.as_deref(),
             true,
+            &Default::default(),
         )
         .await
         {
@@ -1644,20 +1681,22 @@ pub(crate) async fn importar_instancia_em_estado(
     caminho_arquivo: String,
     state: &LauncherState,
 ) -> Result<ResultadoImportacaoArquivo, String> {
-    importar_instancia_em_estado_com_opcoes(caminho_arquivo, state, true).await
+    importar_instancia_em_estado_com_opcoes(caminho_arquivo, state, true, Default::default()).await
 }
 
 pub(crate) async fn importar_instancia_social_em_estado(
     caminho_arquivo: String,
     state: &LauncherState,
+    progresso: crate::comandos::progresso_operacao::Acompanhamento,
 ) -> Result<ResultadoImportacaoArquivo, String> {
-    importar_instancia_em_estado_com_opcoes(caminho_arquivo, state, false).await
+    importar_instancia_em_estado_com_opcoes(caminho_arquivo, state, false, progresso).await
 }
 
 async fn importar_instancia_em_estado_com_opcoes(
     caminho_arquivo: String,
     state: &LauncherState,
     baixar_arquivos_jogo: bool,
+    progresso: crate::comandos::progresso_operacao::Acompanhamento,
 ) -> Result<ResultadoImportacaoArquivo, String> {
     let caminho = std::path::PathBuf::from(caminho_arquivo.trim());
     if !caminho.exists() {
@@ -1669,6 +1708,7 @@ async fn importar_instancia_em_estado_com_opcoes(
     let mut zip =
         zip::ZipArchive::new(arquivo).map_err(|e| format!("Erro ao ler arquivo zip: {}", e))?;
 
+    progresso.informar("Validando pacote", 0, 100);
     let caminho_validacao = caminho.clone();
     tokio::task::spawn_blocking(move || {
         crate::comandos::social_launcher::pacotes_sociais::validar_pacote(&caminho_validacao)
@@ -1745,6 +1785,7 @@ async fn importar_instancia_em_estado_com_opcoes(
         return Err("Versão do Minecraft não encontrada no arquivo.".to_string());
     }
 
+    progresso.informar("Preparando Minecraft e loader", 20, 100);
     // Criar instância base
     let nome_unico = gerar_nome_instancia_unico(state, &nome);
     let instancia_criada = criar_instancia_base_importada(
@@ -1755,6 +1796,7 @@ async fn importar_instancia_em_estado_com_opcoes(
         loader_version.as_deref(),
         manifesto.as_ref().and_then(|dados| dados.icon.as_deref()),
         baixar_arquivos_jogo,
+        &progresso.faixa(20, 60),
     )
     .await?;
 
@@ -1768,7 +1810,10 @@ async fn importar_instancia_em_estado_com_opcoes(
             .map_err(|e| format!("Erro ao reler arquivo zip: {}", e))?;
 
         // Itens que devemos extrair (ignorando manifesto e instance.json pois já usamos)
+        let extracao = progresso.faixa(60, 100);
+        let total = zip.len() as u64;
         for i in 0..zip.len() {
+            extracao.informar("Extraindo arquivos", i as u64, total);
             let mut entry = match zip.by_index(i) {
                 Ok(e) => e,
                 Err(_) => continue,

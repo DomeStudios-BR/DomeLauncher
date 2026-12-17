@@ -10,6 +10,10 @@ pub(in crate::interface) struct Criando {
 }
 
 impl Launcher {
+    pub(in crate::interface) fn criando_instancia(&self) -> bool {
+        self.criacoes.iter().any(|item| item.fim.is_none())
+    }
+
     pub(in crate::interface) fn iniciar_andamento(
         &mut self,
         nome: String,

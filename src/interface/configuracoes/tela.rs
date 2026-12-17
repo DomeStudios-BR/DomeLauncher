@@ -199,7 +199,7 @@ impl Launcher {
                         .when(!pode_escolher, |b| b.opacity(0.5)))))
             .child(self.chave("Discord Rich Presence", "Mostra no Discord quando você está no launcher e no Minecraft", config.discord_rpc_ativo,
                 |cfg, valor| cfg.discord_rpc_ativo = valor, cx))
-            .child(self.chave("Fechar ao Iniciar", "Minimiza o launcher quando o Minecraft iniciar", config.close_on_launch,
+            .child(self.chave("Fechar ao Iniciar", "Encerra o launcher após iniciar o Minecraft, se não houver tarefas pendentes", config.close_on_launch,
                 |cfg, valor| cfg.close_on_launch = valor, cx))
             .child(self.chave("Mostrar Snapshots", "Exibir versões snapshot na lista de versões", config.show_snapshots,
                 |cfg, valor| cfg.show_snapshots = valor, cx))

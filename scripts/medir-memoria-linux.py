@@ -10,6 +10,12 @@ import tempfile
 import time
 
 
+def tempo_cpu(pid):
+    # O nome do processo entre parênteses pode conter espaços.
+    campos = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return (int(campos[11]) + int(campos[12])) / os.sysconf("SC_CLK_TCK")
+
+
 def medir(pid):
     campos = {}
     for linha in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
@@ -41,6 +47,8 @@ def executar(executavel, raiz, quantidade):
     processo = subprocess.Popen([executavel], env=ambiente)
     try:
         time.sleep(30)
+        inicio = time.monotonic()
+        cpu_inicial = tempo_cpu(processo.pid)
         amostras = []
         for i in range(quantidade):
             if i:
@@ -48,6 +56,8 @@ def executar(executavel, raiz, quantidade):
             if processo.poll() is not None:
                 raise RuntimeError("O Dome encerrou antes do fim da medição.")
             amostras.append(medir(processo.pid))
+        cpu = tempo_cpu(processo.pid) - cpu_inicial
+        duracao = time.monotonic() - inicio
         cache = (raiz / "dome/cache/minecraft-news-v3.json").exists()
         pico = max(a["residente"] for a in amostras)
         valido = cache and all(a["swap"] == 0 for a in amostras)
@@ -55,6 +65,9 @@ def executar(executavel, raiz, quantidade):
             "executavel": str(executavel),
             "amostras": len(amostras),
             "cache_noticias": cache,
+            "cpu_media_percentual_de_um_nucleo": (
+                round(100 * cpu / duracao, 2) if duracao >= 1 else None
+            ),
             "abaixo_de_50_MB_RSS": pico < 50_000_000 if valido else None,
             "media_MB": {
                 nome: round(mean(a[nome] for a in amostras) / 1_000_000, 2)

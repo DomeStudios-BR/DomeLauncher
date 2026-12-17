@@ -133,6 +133,10 @@ pub(super) struct Compartilhamentos {
 }
 
 impl Compartilhamentos {
+    pub(super) fn em_curso(&self) -> bool {
+        self.ocupacao.is_some()
+    }
+
     pub(super) fn cancelar(&self) {
         self.cancelamento.cancel();
     }

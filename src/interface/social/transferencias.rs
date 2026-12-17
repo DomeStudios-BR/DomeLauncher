@@ -135,6 +135,10 @@ pub(super) struct Transferencias {
 }
 
 impl Transferencias {
+    pub(super) fn em_curso(&self) -> bool {
+        !self.andamento.is_empty() || !self.acoes.is_empty() || !self.solicitando.is_empty()
+    }
+
     pub(super) fn cancelar_locais(&self) {
         for (id, andamento) in &self.andamento {
             andamento.cancelar(id);

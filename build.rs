@@ -1,6 +1,12 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        println!("cargo:rerun-if-changed=dome.rc");
+        println!("cargo:rerun-if-changed=assets/icons/icon.ico");
+        embed_resource::compile("dome.rc", embed_resource::NONE).manifest_required()?;
+    }
+
     let pasta = "assets/instance-icons";
     println!("cargo:rerun-if-changed={pasta}");
     let saida = PathBuf::from(env::var_os("OUT_DIR").unwrap());

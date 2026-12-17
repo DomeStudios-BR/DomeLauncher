@@ -1672,6 +1672,7 @@ async fn receber_pacote_social(
         crate::aplicacao::importacao_exportacao::importar_instancia_social_em_estado(
             caminho_arquivo.to_string_lossy().to_string(),
             &estado_preparacao,
+            Default::default(),
         )
         .await?;
     let id_preparado = resultado_importacao
@@ -1686,6 +1687,7 @@ async fn receber_pacote_social(
         &caminho_arquivo,
         &instancia.path,
         &crate::launcher::pasta_cache_social(),
+        &Default::default(),
     )
     .await?;
     if cancelamento.is_cancelled() {

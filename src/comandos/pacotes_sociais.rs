@@ -67,10 +67,20 @@ pub fn validar_nome(nome: &str) -> Result<(), String> {
 }
 
 pub fn hash_arquivo(caminho: &Path) -> Result<String, String> {
-    Ok(hashes_arquivo(caminho)?.0)
+    let mut arquivo = std::fs::File::open(caminho).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut arquivo, &mut hash).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 fn hashes_arquivo(caminho: &Path) -> Result<(String, String), String> {
+    hashes_com_progresso(caminho, |_| {})
+}
+
+fn hashes_com_progresso(
+    caminho: &Path,
+    mut avancar: impl FnMut(u64),
+) -> Result<(String, String), String> {
     let mut arquivo = std::fs::File::open(caminho).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut hash512 = Sha512::new();
@@ -82,6 +92,7 @@ fn hashes_arquivo(caminho: &Path) -> Result<(String, String), String> {
         }
         hash.update(&buffer[..tamanho]);
         hash512.update(&buffer[..tamanho]);
+        avancar(tamanho as u64);
     }
     Ok((
         format!("{:x}", hash.finalize()),
@@ -218,14 +229,24 @@ pub(super) fn arquivos_verificados(
 ) -> Result<Vec<ArquivoSocial>, String> {
     let mut previa = previa_rapida(instancia)?;
     let mut verificados = 0;
+    let total = previa.tamanho_bytes;
+    let mut ultima = std::time::Instant::now();
     for arquivo in &mut previa.arquivos {
-        (arquivo.sha256, arquivo.sha512) = hashes_arquivo(&instancia.path.join(&arquivo.caminho))?;
-        verificados += arquivo.tamanho_bytes;
-        acompanhamento.informar(
-            "Verificando arquivos da instância",
-            verificados,
-            previa.tamanho_bytes,
-        );
+        (arquivo.sha256, arquivo.sha512) =
+            hashes_com_progresso(&instancia.path.join(&arquivo.caminho), |bytes| {
+                verificados += bytes;
+                if ultima.elapsed().as_millis() >= 250 || verificados == total {
+                    ultima = std::time::Instant::now();
+                    acompanhamento.informar(
+                        &format!(
+                            "Verificando arquivos · {:.1} MB",
+                            verificados as f64 / 1_000_000.
+                        ),
+                        verificados,
+                        total,
+                    );
+                }
+            })?;
     }
     Ok(previa.arquivos)
 }
@@ -711,6 +732,7 @@ pub async fn restaurar_referencias(
     pacote: &Path,
     destino: &Path,
     cache: &Path,
+    progresso: &crate::comandos::progresso_operacao::Acompanhamento,
 ) -> Result<(), String> {
     use futures::{StreamExt, TryStreamExt};
     use tokio::io::AsyncWriteExt;
@@ -732,7 +754,15 @@ pub async fn restaurar_referencias(
     tokio::fs::create_dir_all(cache)
         .await
         .map_err(|e| e.to_string())?;
-    futures::stream::iter(arquivos.into_iter().filter(|a| a.referencia.is_some()))
+    let referencias = arquivos.into_iter().filter(|a| a.referencia.is_some());
+    let referencias: Vec<_> = referencias.collect();
+    let contador = crate::comandos::progresso_operacao::ContadorArquivos::novo(
+        progresso.clone(),
+        referencias.len(),
+        "Restaurando arquivos",
+    );
+    let contador = &contador;
+    futures::stream::iter(referencias)
         .map(|arquivo| {
             let cliente = cliente.clone();
             async move {
@@ -747,7 +777,15 @@ pub async fn restaurar_referencias(
                 let armazenado = cache.join(&arquivo.sha256);
                 let trava = trava_cache(&arquivo.sha256).await;
                 let _guarda = trava.lock().await;
-                let valido = armazenado.is_file() && hash_arquivo(&armazenado)? == arquivo.sha256;
+                let valido = if armazenado.is_file() {
+                    let caminho = armazenado.clone();
+                    tokio::task::spawn_blocking(move || hash_arquivo(&caminho))
+                        .await
+                        .map_err(|e| e.to_string())??
+                        == arquivo.sha256
+                } else {
+                    false
+                };
                 if !valido {
                     let temporario = Temporario(cache.join(uuid::Uuid::new_v4().to_string()));
                     let resposta = cliente
@@ -759,9 +797,11 @@ pub async fn restaurar_referencias(
                         return Err("Conteúdo do modpack indisponível. Tente novamente.".into());
                     }
                     let mut fluxo = resposta.bytes_stream();
-                    let mut saida = tokio::fs::File::create(&temporario.0)
+                    let saida = tokio::fs::File::create(&temporario.0)
                         .await
                         .map_err(|e| e.to_string())?;
+                    let mut saida = tokio::io::BufWriter::with_capacity(128 * 1024, saida);
+                    let mut hash = Sha256::new();
                     let mut recebido = 0u64;
                     while let Some(bytes) = fluxo.next().await {
                         let bytes =
@@ -770,12 +810,14 @@ pub async fn restaurar_referencias(
                         if recebido > arquivo.tamanho_bytes || recebido > LIMITE_PACOTE {
                             return Err("Tamanho de conteúdo inválido.".into());
                         }
+                        hash.update(&bytes);
                         saida.write_all(&bytes).await.map_err(|e| e.to_string())?;
+                        contador.receber(bytes.len());
                     }
                     saida.flush().await.map_err(|e| e.to_string())?;
                     drop(saida);
                     if recebido != arquivo.tamanho_bytes
-                        || hash_arquivo(&temporario.0)? != arquivo.sha256
+                        || format!("{:x}", hash.finalize()) != arquivo.sha256
                     {
                         return Err("Hash do conteúdo do modpack inválido.".into());
                     }
@@ -793,6 +835,7 @@ pub async fn restaurar_referencias(
                 tokio::fs::copy(armazenado, alvo)
                     .await
                     .map_err(|e| e.to_string())?;
+                contador.concluir_arquivo();
                 Ok::<(), String>(())
             }
         })
@@ -973,11 +1016,18 @@ mod testes {
         assert!(validar_pacote(&caminho).is_err());
     }
 
-    #[test]
-    fn referencia_modrinth_remove_binario_do_pacote() {
+    #[tokio::test]
+    async fn referencia_modrinth_remove_binario_e_restaura_do_cache_com_progresso() {
         let (_pasta, instancia) = preparar_instancia();
         let mut arquivos = previa(&instancia).unwrap().arquivos;
         let arquivo = arquivos.iter_mut().find(|a| !a.configuracao).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let destino = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            instancia.path.join(&arquivo.caminho),
+            cache.path().join(&arquivo.sha256),
+        )
+        .unwrap();
         arquivo.referencia = Some(ReferenciaModrinth {
             origem: "modrinth".into(),
             versao_id: "teste".into(),
@@ -987,6 +1037,22 @@ mod testes {
         validar_pacote(&pacote.0).unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&pacote.0).unwrap()).unwrap();
         assert!(zip.by_name("mods/exemplo.jar").is_err());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let progresso = crate::comandos::progresso_operacao::Acompanhamento::novo(Some(tx));
+        restaurar_referencias(
+            &pacote.0,
+            destino.path(),
+            cache.path(),
+            &progresso.faixa(60, 80),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(destino.path().join("mods/exemplo.jar")).unwrap(),
+            b"conteudo do mod"
+        );
+        assert_eq!(rx.try_recv().unwrap().porcentagem, 60);
+        assert_eq!(rx.try_recv().unwrap().porcentagem, 80);
     }
     #[test]
     fn rejeita_caminhos_que_escapam_ou_colidem_no_windows() {

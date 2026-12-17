@@ -115,7 +115,7 @@ pub(super) struct TelaSkins {
     previa: Entity<previa::Previa>,
     previa_editor: Entity<previa::Previa>,
     consultando: bool,
-    operacao: Option<String>,
+    pub(super) operacao: Option<String>,
     mensagem: Option<String>,
     erro: Option<String>,
     arquivo_pendente: bool,
@@ -147,6 +147,24 @@ impl TelaSkins {
 }
 
 impl Launcher {
+    pub(super) fn liberar_skins_ocultas(&mut self, cx: &mut Context<Self>) {
+        if self.pagina == Pagina::Skins
+            || self.skins.operacao.is_some()
+            || self.skins.editor.is_some()
+            || self.skins.conta.is_none()
+        {
+            return;
+        }
+        self.skins.revisao_consulta += 1;
+        self.skins.consultando = false;
+        self.skins.ultima_consulta = None;
+        self.skins.conta = None;
+        self.skins.visual = None;
+        self.limpar_capas(cx);
+        self.substituir_biblioteca_skins(Vec::new(), cx);
+        self.atualizar_previas_skin(cx);
+    }
+
     pub(super) fn atualizar_skins(&mut self, forcar: bool, cx: &mut Context<Self>) {
         if self.pagina != Pagina::Skins {
             return;
