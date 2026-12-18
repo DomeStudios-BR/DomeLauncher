@@ -181,6 +181,14 @@ impl Launcher {
                     ),
             )
             .children(self.andamento_importacao(cx))
+            .children(self.pastas_pendentes.iter().enumerate().map(|(indice, pasta)| {
+                let id = pasta.clone();
+                div().flex().items_center().gap_3().p_3().rounded_lg().bg(rgb(0x30271d))
+                    .child(div().flex_1().min_w_0().child(format!("{pasta} — Não foi possível recuperar a configuração. Preserve a pasta e confira os manifestos do jogo e do loader.")))
+                    .child(Button::new(gpui::ElementId::from(("abrir-pendente", indice))).small().label("Abrir pasta")
+                        .on_click(cx.listener(move |tela, _, _, cx| tela.abrir_pasta(&id, cx))))
+                    .id(("pendente", indice))
+            }))
             .when(self.estado.is_none(), |biblioteca| {
                 biblioteca.child(
                     div()
@@ -192,7 +200,7 @@ impl Launcher {
                 )
             })
             .when(
-                self.estado.is_some() && instancias.is_empty() && !self.importacao.em_curso(),
+                self.estado.is_some() && self.pastas_pendentes.is_empty() && instancias.is_empty() && !self.importacao.em_curso(),
                 |biblioteca| {
                     biblioteca.child(
                         painel()

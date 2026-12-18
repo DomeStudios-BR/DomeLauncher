@@ -801,11 +801,23 @@ impl LauncherState {
             Err(_) => return None,
         };
         // O instalador grava o manifesto antes de concluir a criação.
-        if original.is_none()
-            && !pasta.join("logs/latest.log").is_file()
-            && !pasta.join("options.txt").is_file()
-        {
-            return None;
+        if original.is_none() {
+            let instalado = pasta.join("bin/client.jar").is_file()
+                && [
+                    "neoforge_manifest.json",
+                    "fabric_manifest.json",
+                    "forge_manifest.json",
+                ]
+                .iter()
+                .any(|nome| pasta.join(nome).is_file());
+            let usado = ["options.txt", "modpack.json", "servers.dat"]
+                .iter()
+                .any(|nome| pasta.join(nome).is_file())
+                || pasta.join("saves").is_dir()
+                || pasta.join("logs").is_dir();
+            if !instalado && !usado {
+                return None;
+            }
         }
         let ler = |nome: &str| {
             serde_json::from_slice::<serde_json::Value>(&std::fs::read(pasta.join(nome)).ok()?).ok()
@@ -841,11 +853,23 @@ impl LauncherState {
                 return None;
             }
             let valor = perfil["libraries"]
-                .as_array()?
-                .iter()
-                .find_map(|lib| lib["name"].as_str()?.strip_prefix(prefixo))?
-                .split(':')
-                .next()?;
+                .as_array()
+                .and_then(|libs| {
+                    libs.iter()
+                        .find_map(|lib| lib["name"].as_str()?.strip_prefix(prefixo))
+                })
+                .and_then(|v| v.split(':').next())
+                .or_else(|| {
+                    let id = perfil["id"].as_str()?;
+                    match tipo {
+                        "Fabric" => id
+                            .strip_prefix("fabric-loader-")?
+                            .strip_suffix(&format!("-{versao}")),
+                        "Forge" => id.strip_prefix(&format!("{versao}-forge-")),
+                        "NeoForge" => id.strip_prefix("neoforge-"),
+                        _ => None,
+                    }
+                })?;
             let valor = valor.strip_prefix(&format!("{versao}-")).unwrap_or(valor);
             if !seguro(valor) {
                 return None;
@@ -1260,7 +1284,11 @@ impl LauncherState {
     }
 
     pub fn get_instances(&self) -> Result<Vec<Instance>, String> {
-        // Carregar instâncias do diretório
+        self.ler_biblioteca().map(|(lista, _)| lista)
+    }
+
+    pub(crate) fn ler_biblioteca(&self) -> Result<(Vec<Instance>, Vec<String>), String> {
+        let mut pendentes = Vec::new();
         let mut instances = Vec::new();
         let mut ids_vistos = HashSet::new();
         let instances_path = self.caminho_instancias()?;
@@ -1348,11 +1376,18 @@ impl LauncherState {
                                 println!("Erro ao parsear instance.json: {}", e);
                             }
                         }
+                    } else if config_path.is_file()
+                        || entry.path().join("version_manifest.json").is_file()
+                        || entry.path().join("bin/client.jar").is_file()
+                        || entry.path().join("neoforge_manifest.json").is_file()
+                        || entry.path().join("saves").is_dir()
+                    {
+                        pendentes.push(entry.file_name().to_string_lossy().into_owned());
                     }
                 }
             }
         }
-        Ok(instances)
+        Ok((instances, pendentes))
     }
 }
 
@@ -1418,6 +1453,32 @@ mod testes_instancias {
                 .as_deref(),
             Some("Vanilla")
         );
+    }
+
+    #[test]
+    fn registro_zerado_ou_ausente_nao_esconde_pasta() {
+        let raiz = tempfile::tempdir().unwrap();
+        let estado = LauncherState::new();
+        *estado.instances_path.lock().unwrap() = raiz.path().to_owned();
+        let pasta = raiz.path().join("Aventura");
+        std::fs::create_dir_all(pasta.join("saves")).unwrap();
+        let config = pasta.join("instance.json");
+        let bytes = vec![0u8; 103812];
+        std::fs::write(&config, &bytes).unwrap();
+        assert_eq!(estado.ler_biblioteca().unwrap().1, ["Aventura"]);
+        assert_eq!(std::fs::read(&config).unwrap(), bytes);
+        std::fs::write(pasta.join("version_manifest.json"), r#"{"id":"1.21.1"}"#).unwrap();
+        std::fs::write(
+            pasta.join("neoforge_manifest.json"),
+            r#"{"id":"neoforge-21.1.267","inheritsFrom":"1.21.1"}"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let (lista, pendentes) = estado.ler_biblioteca().unwrap();
+            assert!(pendentes.is_empty());
+            assert_eq!(lista[0].loader_version.as_deref(), Some("21.1.267"));
+            std::fs::remove_file(&config).unwrap();
+        }
     }
 
     const INSTANCIA_VALIDA: &str = r#"{

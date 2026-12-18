@@ -86,9 +86,11 @@ pub(crate) async fn get_minecraft_versions() -> Result<VersionManifest, String> 
     Ok(manifest)
 }
 
-pub(crate) async fn get_instances(state: &LauncherState) -> Result<Vec<Instance>, String> {
+pub(crate) async fn get_instances(
+    state: &LauncherState,
+) -> Result<(Vec<Instance>, Vec<String>), String> {
     let estado = state.clone();
-    tokio::task::spawn_blocking(move || estado.get_instances())
+    tokio::task::spawn_blocking(move || estado.ler_biblioteca())
         .await
         .map_err(|erro| erro.to_string())?
 }

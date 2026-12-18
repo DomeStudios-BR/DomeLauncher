@@ -214,6 +214,7 @@ struct Launcher {
     limpeza_paginas: Option<gpui::Task<()>>,
     proximas: Vec<Pagina>,
     instancias: Vec<Instance>,
+    pastas_pendentes: Vec<String>,
     icones: HashMap<String, Arc<gpui::Image>>,
     selecionada: Option<String>,
     barra_jogo: animacoes::BarraInstancia,
@@ -318,6 +319,7 @@ impl Launcher {
             limpeza_paginas: None,
             proximas: Vec::new(),
             instancias: Vec::new(),
+            pastas_pendentes: Vec::new(),
             icones: HashMap::new(),
             selecionada: None,
             barra_jogo: Default::default(),
@@ -461,13 +463,13 @@ impl Launcher {
             let estado = LauncherState::new();
             let conta = auth::check_auth_status(&estado).map(|conta| conta.name);
             let configuracoes = configuracoes_java::carregar_configuracoes_locais();
-            let instancias = estado.get_instances();
+            let instancias = estado.ler_biblioteca();
             let onboarding = login::exibir_onboarding(
                 conta.is_some()
                     || !estado.list_accounts().is_empty()
                     || instancias
                         .as_ref()
-                        .is_ok_and(|instancias| !instancias.is_empty()),
+                        .is_ok_and(|(lista, pastas)| !lista.is_empty() || !pastas.is_empty()),
             );
             (estado, conta, configuracoes, instancias, onboarding)
         });
@@ -545,7 +547,12 @@ impl Launcher {
         .detach();
     }
 
-    fn definir_instancias(&mut self, instancias: Vec<Instance>, cx: &mut Context<Self>) {
+    fn definir_instancias(
+        &mut self,
+        (instancias, pendentes): (Vec<Instance>, Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        self.pastas_pendentes = pendentes;
         if let Some(ids) = &mut self.preferencias_biblioteca.selecao {
             let presentes: HashSet<_> = instancias.iter().map(|i| &i.id).collect();
             ids.retain(|id| presentes.contains(id));
