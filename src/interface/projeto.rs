@@ -102,6 +102,13 @@ impl TelaProjeto {
         self.versoes().iter().find(|versao| versao.id == id)
     }
 
+    fn atualizacao_disponivel(&self) -> bool {
+        let Some(alvo) = &self.alvo_modpack else {
+            return false;
+        };
+        versao_mais_nova(self.versoes(), self.versao.as_deref(), &alvo.versao)
+    }
+
     fn instalada(&self, versao: &Versao, tipo: &str) -> bool {
         if tipo == "modpack" {
             return self.instalados.contains(&versao.id);
@@ -244,6 +251,7 @@ impl Launcher {
         let Some(projeto) = tela.projeto.clone() else {
             return;
         };
+        let modpack = projeto.tipo == "modpack";
         tela.consulta_versoes += 1;
         let consulta = tela.consulta_versoes;
         let geracao = tela.geracao;
@@ -266,17 +274,22 @@ impl Launcher {
                 dados::consultar_versoes(&projeto, instancia.as_ref()),
                 async {
                     if let Some(alvo) = alvo {
-                        vec![alvo.versao]
+                        (vec![alvo.versao.clone()], Some(alvo))
+                    } else if modpack {
+                        modpacks_do_projeto(&projeto, estado.as_ref())
                     } else {
-                        buscar_instalados(&projeto, estado.as_ref(), instancia.as_ref()).await
+                        (
+                            buscar_instalados(&projeto, estado.as_ref(), instancia.as_ref()).await,
+                            None,
+                        )
                     }
                 },
             )
         });
         cx.spawn(async move |tela, cx| {
-            let (resultado, instalados) = tarefa
+            let (resultado, (instalados, alvo)) = tarefa
                 .await
-                .unwrap_or_else(|erro| (Err(erro.to_string()), Vec::new()));
+                .unwrap_or_else(|erro| (Err(erro.to_string()), Default::default()));
             let _ = tela.update(cx, |tela, cx| {
                 if tela.projeto.geracao != geracao || tela.projeto.consulta_versoes != consulta {
                     return;
@@ -284,11 +297,12 @@ impl Launcher {
                 tela.projeto.versoes = Some(resultado);
                 tela.projeto.instalados = instalados;
                 let inicial = tela.projeto.versao_inicial.take();
+                tela.projeto.alvo_modpack = alvo;
                 let indice = tela
                     .projeto
                     .versoes()
                     .iter()
-                    .position(|versao| Some(&versao.id) == inicial.as_ref())
+                    .position(|v| Some(&v.id) == inicial.as_ref())
                     .unwrap_or(0);
                 tela.projeto.versao = tela.projeto.versoes().get(indice).map(|v| v.id.clone());
                 tela.projeto.pagina = indice / VERSOES_POR_PAGINA;
@@ -599,6 +613,11 @@ impl Launcher {
                 }
                 if tela.projeto.geracao == geracao {
                     if resultado.is_ok() && tela.projeto.consulta_versoes == consulta {
+                        if modpack && tela.projeto.alvo_modpack.is_none() && tela.projeto.instalados.is_empty() {
+                            if let Ok(id) = &resultado {
+                                tela.projeto.alvo_modpack = Some(AlvoModpack { instancia: id.clone(), versao: marcador.clone() });
+                            }
+                        }
                         if let Some(alvo) = tela.projeto.alvo_modpack.as_mut() {
                             alvo.versao.clone_from(&marcador);
                             tela.projeto.instalados.clear();
@@ -637,28 +656,40 @@ impl Launcher {
     }
 }
 
+fn modpacks_do_projeto(
+    projeto: &ProjetoFavorito,
+    estado: Option<&crate::launcher::LauncherState>,
+) -> (Vec<String>, Option<AlvoModpack>) {
+    let mut copias = Vec::new();
+    for instancia in estado
+        .and_then(|e| e.get_instances().ok())
+        .unwrap_or_default()
+    {
+        if let Ok(Some(info)) = modpacks::ler_modpack_info(&instancia.path, true) {
+            if info.source == projeto.source && info.project_id == projeto.id {
+                copias.push(AlvoModpack {
+                    instancia: instancia.id,
+                    versao: info.version_id,
+                });
+            }
+        }
+    }
+    let versoes = copias.iter().map(|a| a.versao.clone()).collect();
+    // Com várias cópias, a Biblioteca permite escolher qual delas alterar.
+    let alvo = if copias.len() == 1 {
+        copias.pop()
+    } else {
+        None
+    };
+    (versoes, alvo)
+}
+
 async fn buscar_instalados(
     projeto: &ProjetoFavorito,
     estado: Option<&crate::launcher::LauncherState>,
     instancia: Option<&Instance>,
 ) -> Vec<String> {
     let Some(estado) = estado else { return vec![] };
-    if projeto.tipo == "modpack" {
-        let Ok(instancias) = estado.get_instances() else {
-            return vec![];
-        };
-        let mut versoes = Vec::new();
-        for instancia in instancias {
-            if let Ok(Some(info)) =
-                modpacks::get_modpack_info(estado, instancia.id, Some(true)).await
-            {
-                if info.source == projeto.source && info.project_id == projeto.id {
-                    versoes.push(info.version_id);
-                }
-            }
-        }
-        return versoes;
-    }
     let Some(instancia) = instancia else {
         return vec![];
     };
@@ -684,4 +715,25 @@ pub(super) use tela::formatar_total;
 
 pub(super) fn formatar_descricao_projeto(corpo: &str) -> String {
     dados::html_projeto("dome", corpo)
+}
+
+fn versao_mais_nova(versoes: &[Versao], selecionada: Option<&str>, instalada: &str) -> bool {
+    let indice = |id: &str| versoes.iter().position(|v| v.id == id);
+    selecionada
+        .and_then(indice)
+        .zip(indice(instalada))
+        .is_some_and(|(nova, atual)| nova < atual)
+}
+
+#[test]
+fn distingue_atualizacao_de_versao_instalada_e_retrocesso() {
+    let versoes: Vec<Versao> = serde_json::from_value(serde_json::json!([
+        {"id":"nova","version_number":"1.1.0"},
+        {"id":"local","version_number":"1.0.0"}
+    ]))
+    .unwrap();
+    assert!(versao_mais_nova(&versoes, Some("nova"), "local"));
+    assert!(!versao_mais_nova(&versoes, Some("local"), "local"));
+    assert!(!versao_mais_nova(&versoes, Some("local"), "nova"));
+    assert!(!versao_mais_nova(&versoes, Some("nova"), "desconhecida"));
 }

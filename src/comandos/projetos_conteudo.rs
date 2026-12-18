@@ -312,6 +312,44 @@ async fn conteudos_curseforge(
         .collect()
 }
 
+pub(crate) fn dependencias_modrinth(versao: &Value) -> Vec<Value> {
+    let mut itens = versao["dependencies"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    // O fabric.mod.json do ResourcePackExtractor 1.0.4 exige "fabric",
+    // mas esta versão no Modrinth declara apenas o Kotlin.
+    if versao["id"] == "UWLqB6RI" && versao["project_id"] == "zDAQfXw4" {
+        if let Some(api) = itens.iter_mut().find(|d| d["project_id"] == "P7dR8mSH") {
+            api["dependency_type"] = "required".into();
+        } else {
+            itens.push(serde_json::json!({
+                "project_id": "P7dR8mSH",
+                "dependency_type": "required"
+            }));
+        }
+    }
+    itens
+}
+
+#[test]
+fn completa_dependencias_resourcepackextractor() {
+    let mut versao = serde_json::json!({
+        "id": "UWLqB6RI", "project_id": "zDAQfXw4",
+        "dependencies": [{"project_id": "Ha28R6CL", "dependency_type": "required"}]
+    });
+    let itens = dependencias_modrinth(&versao);
+    assert_eq!(itens.len(), 2);
+    assert_eq!(itens[0]["project_id"], "Ha28R6CL");
+    assert_eq!(itens[1]["project_id"], "P7dR8mSH");
+    assert_eq!(itens[1]["dependency_type"], "required");
+    versao["dependencies"] = Value::Array(itens.clone());
+    assert_eq!(dependencias_modrinth(&versao), itens);
+    versao["id"] = "outra".into();
+    versao["dependencies"] = serde_json::json!([]);
+    assert!(dependencias_modrinth(&versao).is_empty());
+}
+
 async fn dependencia_modrinth(dependencia: &Value) -> Result<ConteudoRelacionado, String> {
     let cliente = cliente()?;
     let versao = if let Some(id) = dependencia["version_id"].as_str() {
@@ -351,9 +389,12 @@ async fn dependencia_modrinth(dependencia: &Value) -> Result<ConteudoRelacionado
 }
 
 fn identificar_referencia(conteudo: &mut ConteudoRelacionado, referencia: &Value) {
-    if let Some(versao_id) = referencia["versaoId"].as_str() {
-        conteudo.versao_id = Some(versao_id.into());
-        conteudo.fonte = Some("modrinth".into());
+    // Cada catálogo usa seu próprio formato de ID. No Dome pode ser um SHA-256.
+    if referencia["origem"] == "modrinth" {
+        if let Some(versao_id) = referencia["versaoId"].as_str() {
+            conteudo.versao_id = Some(versao_id.into());
+            conteudo.fonte = Some("modrinth".into());
+        }
     }
     let endereco = referencia["url"]
         .as_str()
@@ -372,10 +413,45 @@ fn identificar_referencia(conteudo: &mut ConteudoRelacionado, referencia: &Value
     }
 }
 
+async fn imagens_curseforge(
+    referencias: &[(usize, u64)],
+) -> Result<Vec<(usize, ConteudoRelacionado)>, String> {
+    let mut resultado = Vec::new();
+    for lote in referencias.chunks(50) {
+        let ids: Vec<_> = lote.iter().map(|(_, id)| *id).collect();
+        let dados = json_remoto(crate::anexar_headers_curseforge(
+            cliente()?
+                .post(format!("{}/mods/files", crate::CURSEFORGE_API_BASE))
+                .json(&json!({"fileIds": ids})),
+        )?)
+        .await?;
+        let arquivos = dados["data"].as_array().ok_or("Resposta sem arquivos.")?;
+        let projetos: Vec<_> = arquivos
+            .iter()
+            .filter_map(|a| Some((a["modId"].as_u64()?, None)))
+            .collect();
+        let mods = conteudos_curseforge(&projetos, true).await?;
+        for mut item in mods {
+            let Some(projeto) = item.projeto_id.as_ref().and_then(|s| s.parse::<u64>().ok()) else {
+                continue;
+            };
+            let Some(arquivo) = arquivos.iter().find(|a| a["modId"] == projeto) else {
+                continue;
+            };
+            if let Some((indice, _)) = lote.iter().find(|(_, id)| arquivo["id"] == *id) {
+                item.versao = arquivo["displayName"].as_str().unwrap_or_default().into();
+                resultado.push((*indice, item));
+            }
+        }
+    }
+    Ok(resultado)
+}
+
 async fn enriquecer_modrinth(conteudos: &mut [ConteudoRelacionado]) -> Result<(), String> {
     let cliente = cliente()?;
     let ids: Vec<_> = conteudos
         .iter()
+        .filter(|c| c.fonte.as_deref() == Some("modrinth"))
         .filter_map(|c| c.versao_id.clone())
         .collect();
     for lote in ids.chunks(100) {
@@ -468,10 +544,7 @@ pub(crate) async fn listar_conteudos_versao_projeto(
     };
     let versao = versao_remota(&fonte, &projeto_id, &versao_id).await?;
     if tipo_projeto != "modpack" {
-        let dependencias = versao["dependencies"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        let dependencias = dependencias_modrinth(&versao);
         if fonte == "curseforge" {
             let referencias: Vec<_> = dependencias
                 .iter()
@@ -504,7 +577,8 @@ pub(crate) async fn listar_conteudos_versao_projeto(
         return Ok(conteudos);
     }
     let bytes = baixar_pacote(&fonte, &projeto_id, &versao).await?;
-    let (mut conteudos, referencias) = tokio::task::spawn_blocking(move || {
+    let (mut conteudos, referencias, arquivos_cf) = tokio::task::spawn_blocking(move || {
+        let mut arquivos_cf = Vec::new();
         let mut conteudos = Vec::new();
         let mut referencias = Vec::new();
         let mut prefixo_overrides = "overrides/".to_string();
@@ -547,7 +621,16 @@ pub(crate) async fn listar_conteudos_versao_projeto(
                     .filter(|p| p.starts_with("mods/"))
                 {
                     let mut conteudo = conteudo_arquivo(caminho);
-                    identificar_referencia(&mut conteudo, &arquivo["referencia"]);
+                    let referencia = &arquivo["referencia"];
+                    if referencia["origem"] == "curseforge" {
+                        if let Some(id) = referencia["versaoId"]
+                            .as_str()
+                            .and_then(|id| id.parse().ok())
+                        {
+                            arquivos_cf.push((conteudos.len(), id));
+                        }
+                    }
+                    identificar_referencia(&mut conteudo, referencia);
                     conteudos.push(conteudo);
                 }
             }
@@ -569,14 +652,25 @@ pub(crate) async fn listar_conteudos_versao_projeto(
                 conteudos.push(conteudo_arquivo(relativo));
             }
         }
-        Ok::<_, String>((conteudos, referencias))
+        Ok::<_, String>((conteudos, referencias, arquivos_cf))
     })
     .await
     .map_err(|e| e.to_string())??;
     if !referencias.is_empty() {
         conteudos.extend(conteudos_curseforge(&referencias, true).await?);
     }
-    enriquecer_modrinth(&mut conteudos).await?;
+    // O manifesto já contém os nomes dos arquivos. Falhas de metadados
+    // opcionais não devem impedir a leitura da lista de mods.
+    let (_, imagens) = tokio::join!(
+        enriquecer_modrinth(&mut conteudos),
+        tokio::time::timeout(Duration::from_secs(8), imagens_curseforge(&arquivos_cf))
+    );
+    if let Ok(Ok(imagens)) = imagens {
+        for (indice, mut item) in imagens {
+            item.arquivo = std::mem::take(&mut conteudos[indice].arquivo);
+            conteudos[indice] = item;
+        }
+    }
     conteudos.sort_by_key(|c| c.nome.to_lowercase());
     Ok(conteudos)
 }
@@ -584,6 +678,29 @@ pub(crate) async fn listar_conteudos_versao_projeto(
 #[cfg(test)]
 mod testes_remotos {
     use super::*;
+
+    #[test]
+    fn referencias_mistas_nao_enviam_hashes_e_ids_externos_ao_modrinth() {
+        for (origem, id) in [("dome", "a".repeat(64)), ("curseforge", "9281073".into())] {
+            let mut item = conteudo_arquivo("mods/exemplo.jar");
+            identificar_referencia(&mut item, &json!({"origem":origem,"versaoId":id}));
+            assert!(item.versao_id.is_none());
+            assert!(item.fonte.is_none());
+            assert_eq!(item.nome, "exemplo.jar");
+        }
+        let mut item = conteudo_arquivo("mods/mod.jar");
+        identificar_referencia(
+            &mut item,
+            &json!({"origem":"modrinth","versaoId":"mBQ2zW52"}),
+        );
+        assert_eq!(item.versao_id.as_deref(), Some("mBQ2zW52"));
+        let mut legado = conteudo_arquivo("mods/mod.jar");
+        identificar_referencia(
+            &mut legado,
+            &json!({"downloads":["https://cdn.modrinth.com/data/bii8qPSt/versions/mBQ2zW52/mod.jar"]}),
+        );
+        assert_eq!(legado.versao_id, item.versao_id);
+    }
 
     #[tokio::test]
     #[ignore = "consulta as APIs públicas e baixa manifestos de modpacks; requer rede"]

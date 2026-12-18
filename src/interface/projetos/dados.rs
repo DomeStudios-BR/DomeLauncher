@@ -6,10 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    comandos::{
-        modpacks,
-        social_launcher::{modpacks_dome, pacotes_sociais::PreviaSocial},
-    },
+    comandos::{modpacks, social_launcher::modpacks_dome},
     dome_social::{api_publica, ServicoSocial},
     launcher::LauncherState,
 };
@@ -53,6 +50,8 @@ pub(super) struct Projeto {
     #[serde(default)]
     pub dono: String,
     #[serde(default)]
+    pub trusted: bool,
+    #[serde(default)]
     pub estado: EstadoProjeto,
     #[serde(default)]
     pub motivo: String,
@@ -61,14 +60,23 @@ pub(super) struct Projeto {
     #[serde(default)]
     pub tipo: String,
     pub endereco: Option<String>,
+    pub modpack: Option<Vinculo>,
     #[serde(default)]
     pub versoes: Vec<VersaoResumo>,
     #[serde(skip)]
     pub imagem: Option<Arc<Image>>,
 }
 
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+pub(super) struct Vinculo {
+    pub projeto: String,
+    pub versao: String,
+}
+
 #[derive(Clone, Deserialize)]
 pub(super) struct VersaoResumo {
+    #[serde(default)]
+    pub id: String,
     pub numero: String,
     pub minecraft: String,
     pub loader: String,
@@ -180,34 +188,13 @@ pub(super) enum Conteudo {
     Arquivo(String),
 }
 
-/// Mods, resourcepacks e shaderpacks entram sempre no modpack, como referência.
-pub(super) fn caminho_conteudo(caminho: &str) -> bool {
-    matches!(
-        caminho.split('/').next().unwrap_or_default(),
-        "mods" | "resourcepacks" | "shaderpacks"
-    )
-}
-
-/// Arquivos que podem ser enviados diretamente dentro do pacote.
+/// Arquivos permitidos pela API de modpacks públicos.
 pub(super) fn caminho_publicavel(caminho: &str) -> bool {
-    (modpacks::PASTAS_CONTEUDO_MODPACK.contains(&caminho.split('/').next().unwrap_or_default())
-        && !caminho_conteudo(caminho))
+    modpacks::PASTAS_CONTEUDO_MODPACK.contains(&caminho.split('/').next().unwrap_or_default())
         || matches!(
             caminho,
             "options.txt" | "optionsof.txt" | "optionsshaders.txt" | "servers.dat"
         )
-}
-
-/// A seleção só é obrigatória quando a instância não tem mods, resourcepacks nem shaders.
-pub(super) fn precisa_selecao(previa: &PreviaSocial) -> bool {
-    !previa
-        .arquivos
-        .iter()
-        .any(|arquivo| caminho_conteudo(&arquivo.caminho))
-        && previa
-            .arquivos
-            .iter()
-            .any(|arquivo| caminho_publicavel(&arquivo.caminho))
 }
 
 pub(super) struct NovaVersao {
@@ -221,7 +208,7 @@ pub(super) struct NovaVersao {
 pub(super) struct ResultadoPublicacao {
     pub projeto: Option<Projeto>,
     pub versao_criada: bool,
-    pub resultado: Result<(), String>,
+    pub resultado: Result<EstadoProjeto, String>,
 }
 
 pub(super) async fn publicar(
@@ -234,7 +221,7 @@ pub(super) async fn publicar(
     let mut retorno = ResultadoPublicacao {
         projeto: None,
         versao_criada: false,
-        resultado: Ok(()),
+        resultado: Ok(EstadoProjeto::Rascunho),
     };
     let resultado = async {
         servico.token().await?;
@@ -248,7 +235,7 @@ pub(super) async fn publicar(
             }
         };
         let dados = json!({"numero": versao.numero, "notas": versao.notas, "canal": versao.canal});
-        match versao.conteudo {
+        let resposta = match versao.conteudo {
             Conteudo::Instancia(instancia) => {
                 modpacks_dome::publicar_instancia_modpack_dome(
                     api_publica(),
@@ -258,7 +245,7 @@ pub(super) async fn publicar(
                     dados,
                     &estado,
                 )
-                .await?;
+                .await?
             }
             Conteudo::Arquivo(caminho) => {
                 modpacks_dome::publicar_versao_modpack_dome(
@@ -267,12 +254,20 @@ pub(super) async fn publicar(
                     caminho,
                     dados,
                 )
-                .await?;
+                .await?
             }
-        }
+        };
         retorno.versao_criada = true;
-        consultar::<Value>("enviar", Some(id), None).await?;
-        Ok(())
+        // APIs anteriores salvam a versão antes de aceitar o envio.
+        let resposta = match resposta["estado"].as_str() {
+            Some("pendente" | "publicado") => resposta,
+            _ => consultar::<Value>("enviar", Some(id), None).await?,
+        };
+        match resposta["estado"].as_str() {
+            Some("publicado") => Ok(EstadoProjeto::Publicado),
+            Some("pendente") => Ok(EstadoProjeto::Pendente),
+            _ => Err("A API não confirmou a publicação.".into()),
+        }
     }
     .await;
     retorno.resultado = resultado;

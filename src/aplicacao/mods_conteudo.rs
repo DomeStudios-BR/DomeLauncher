@@ -727,24 +727,22 @@ async fn resolver_modrinth_obrigatorio(
     let (download_url, file_name) = arquivo_jar_modrinth(&versao)
         .ok_or("Dependência Modrinth compatível sem arquivo JAR válido.")?;
     let mut dependencias = Vec::new();
-    if let Some(itens) = versao["dependencies"].as_array() {
-        for item in itens {
-            if item["dependency_type"].as_str() != Some("required") {
-                continue;
-            }
-            let project_id = item["project_id"].as_str().map(str::to_string);
-            let version_id = item["version_id"].as_str().map(str::to_string);
-            if project_id.is_none() && version_id.is_none() {
-                return Err(format!(
-                    "O mod {} possui uma dependência obrigatória externa que não pode ser resolvida automaticamente.",
-                    project_id_resolvido
-                ));
-            }
-            dependencias.push(ReferenciaModObrigatorio::Modrinth {
-                project_id,
-                version_id,
-            });
+    for item in crate::comandos::projetos_conteudo::dependencias_modrinth(&versao) {
+        if item["dependency_type"].as_str() != Some("required") {
+            continue;
         }
+        let project_id = item["project_id"].as_str().map(str::to_string);
+        let version_id = item["version_id"].as_str().map(str::to_string);
+        if project_id.is_none() && version_id.is_none() {
+            return Err(format!(
+                "O mod {} possui uma dependência obrigatória externa que não pode ser resolvida automaticamente.",
+                project_id_resolvido
+            ));
+        }
+        dependencias.push(ReferenciaModObrigatorio::Modrinth {
+            project_id,
+            version_id,
+        });
     }
 
     Ok(ArquivoModResolvido {

@@ -116,17 +116,11 @@ impl ExplorarServidores {
         cx.subscribe_in(
             &fonte,
             janela,
-            |tela, _, SelectEvent::Confirm(valor), janela, cx| {
+            |tela, _, SelectEvent::Confirm(valor), _, cx| {
                 let Some(fonte) = *valor else { return };
                 let estado = &mut tela.explorar.servidores;
                 estado.consulta.fonte = fonte;
                 estado.consulta.pagina = 0;
-                if fonte == Fonte::Dome {
-                    estado.consulta.tipo = Tipo::Todos;
-                    estado.tipo.update(cx, |seletor, cx| {
-                        seletor.set_selected_index(Some(IndexPath::new(0)), janela, cx)
-                    });
-                }
                 tela.consultar_servidores(cx);
             },
         )
@@ -487,7 +481,7 @@ impl Launcher {
             cx.notify();
         };
         let Some((projeto, versao)) = servidor.modpack() else {
-            erro(self, "O Modrinth não informou o modpack do servidor.", cx);
+            erro(self, "O catálogo não informou o modpack do servidor.", cx);
             return;
         };
         if self.conta.is_none() {
@@ -497,7 +491,7 @@ impl Launcher {
         let Some(versao) = versao else {
             erro(
                 self,
-                "O Modrinth não informou a versão exigida pelo servidor.",
+                "O catálogo não informou a versão exigida pelo servidor.",
                 cx,
             );
             return;

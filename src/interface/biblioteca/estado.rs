@@ -96,6 +96,8 @@ pub(in crate::interface) struct Preferencias {
     #[serde(skip)]
     pub criacao: usize,
     manual: Vec<String>,
+    #[serde(skip)]
+    ultima_leitura: Option<Vec<u8>>,
 }
 
 impl Preferencias {
@@ -103,13 +105,24 @@ impl Preferencias {
         crate::launcher::pasta_dados_launcher().join("biblioteca.json")
     }
     pub fn carregar() -> Self {
-        let mut estado: Self = std::fs::read(Self::caminho())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        Self::carregar_de(&Self::caminho())
+    }
+
+    fn carregar_de(caminho: &std::path::Path) -> Self {
+        let principal = std::fs::read(caminho).ok();
+        let mut estado: Self = principal
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .or_else(|| {
+                let bytes = std::fs::read(caminho.with_extension("json.bak")).ok()?;
+                serde_json::from_slice(&bytes).ok()
+            })
             .unwrap_or_default();
+        estado.ultima_leitura = principal;
         estado.normalizar();
         estado
     }
+
     fn normalizar(&mut self) {
         if self.grupos.0.is_empty() {
             self.grupos.0.push(Grupo {
@@ -174,11 +187,41 @@ impl Preferencias {
             }
         }
     }
-    pub fn salvar(&self) -> Result<(), String> {
-        let dados = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        std::fs::write(Self::caminho(), dados)
+    pub fn salvar(&mut self) -> Result<(), String> {
+        self.salvar_em(&Self::caminho())
             .map_err(|e| format!("Não foi possível salvar as preferências da biblioteca: {e}"))
     }
+
+    fn salvar_em(&mut self, caminho: &std::path::Path) -> std::io::Result<()> {
+        use std::io::{ErrorKind, Write};
+        let pasta = caminho
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Pasta da biblioteca inválida"))?;
+        std::fs::create_dir_all(pasta)?;
+        let trava = std::fs::File::create(caminho.with_extension("lock"))?;
+        trava.try_lock().map_err(std::io::Error::from)?;
+        let atual = match std::fs::read(caminho) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if atual != self.ultima_leitura {
+            *self = Self::carregar_de(caminho);
+            return Err(std::io::Error::other("A biblioteca mudou em outra janela. Os grupos foram recarregados. Repita a alteração."));
+        }
+        let dados = serde_json::to_vec(self)?;
+        let gravar = |destino: &std::path::Path| -> std::io::Result<()> {
+            let mut arquivo = tempfile::NamedTempFile::new_in(pasta)?;
+            arquivo.write_all(&dados)?;
+            arquivo.as_file().sync_all()?;
+            arquivo.persist(destino)?;
+            Ok(())
+        };
+        gravar(caminho)?;
+        self.ultima_leitura = Some(dados.clone());
+        gravar(&caminho.with_extension("json.bak"))
+    }
+
     pub fn alternar(&mut self, ordem: Ordem) {
         self.inversa = ordem != Ordem::Manual && ordem == self.ordem && !self.inversa;
         self.ordem = ordem;
@@ -262,6 +305,28 @@ fn formatar_tempo(segundos: u64) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn grupos_sobrevivem_a_reinicio_arquivo_truncado_e_janela_desatualizada() {
+        let temp = tempfile::tempdir().unwrap();
+        let caminho = temp.path().join("biblioteca.json");
+        let mut p = Preferencias::carregar_de(&caminho);
+        let mut antiga = Preferencias::carregar_de(&caminho);
+        let id = p.grupos.criar("SMP".into());
+        p.grupos.obter(id).unwrap().recolhido = true;
+        p.transferir(vec!["Hardium3".into()], ["Hardium3".into()].into(), id);
+        p.salvar_em(&caminho).unwrap();
+        assert_eq!(Preferencias::carregar_de(&caminho).grupo("Hardium3"), id);
+        assert!(antiga.salvar_em(&caminho).is_err());
+        assert_eq!(antiga.grupo("Hardium3"), id);
+        std::fs::write(&caminho, b"{").unwrap();
+        let mut recuperada = Preferencias::carregar_de(&caminho);
+        assert_eq!(recuperada.grupo("Hardium3"), id);
+        assert!(recuperada.grupos.obter(id).unwrap().recolhido);
+        assert_eq!(recuperada.grupos.obter(id).unwrap().nome, "SMP");
+        recuperada.salvar_em(&caminho).unwrap();
+        assert!(serde_json::from_slice::<Preferencias>(&std::fs::read(caminho).unwrap()).is_ok());
+    }
+
     #[test]
     fn remarcar_move_para_o_fim_sem_reordenar_os_demais() {
         let mut p = Preferencias::default();

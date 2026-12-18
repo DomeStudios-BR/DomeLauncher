@@ -510,7 +510,7 @@ impl Render for Visual {
             .id("descricao-visual")
             .relative()
             .w_full()
-            .min_h(px(300.))
+            .min_h(px(380.))
             .p(px(19.))
             .border_1()
             .border_color(if ativo { rgb(0x57cbb0) } else { rgb(0x181818) })

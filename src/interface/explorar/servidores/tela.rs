@@ -135,10 +135,9 @@ impl Launcher {
                                     .items_center()
                                     .gap_2()
                                     .child(filtro(&estado.fonte, 157.))
+                                    .child(filtro(&estado.tipo, 150.))
                                     .when(estado.consulta.fonte != Fonte::Dome, |filtros| {
-                                        filtros
-                                            .child(filtro(&estado.tipo, 150.))
-                                            .child(filtro(&estado.ordenacao, 169.))
+                                        filtros.child(filtro(&estado.ordenacao, 169.))
                                     }),
                             ),
                     ),

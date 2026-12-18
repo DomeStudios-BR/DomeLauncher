@@ -23,7 +23,19 @@ pub(super) fn convite_da_linha_de_comando() -> Option<String> {
         .find(|argumento| convite_valido(argumento))
 }
 
+pub(super) fn pedido_site(url: &str) -> Option<&str> {
+    url.strip_prefix("domelauncher://login/").filter(|id| {
+        id.len() == 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 fn convite_valido(url: &str) -> bool {
+    if pedido_site(url).is_some() {
+        return true;
+    }
     let Some((id, segredo)) = url
         .strip_prefix(PREFIXO)
         .and_then(|codigo| codigo.split_once('.'))
@@ -130,6 +142,15 @@ fn ler_pedido(arquivo: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod testes {
     use super::{convite_valido, InstanciaPrimaria};
+
+    #[test]
+    fn login_exige_identificador_completo_sem_parametros() {
+        let link = format!("domelauncher://login/{}", "a".repeat(64));
+        assert!(convite_valido(&link));
+        assert!(!convite_valido(&link[..link.len() - 1]));
+        assert!(!convite_valido(&format!("{link}?redirect=outro")));
+        assert!(!convite_valido(&link.replace("aaaa", "ZZZZ")));
+    }
 
     #[test]
     fn aceita_apenas_links_dome_com_identificador_e_segredo_completos() {

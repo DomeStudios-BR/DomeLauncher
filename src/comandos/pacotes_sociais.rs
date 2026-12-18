@@ -175,16 +175,8 @@ pub fn previa(instancia: &Instance) -> Result<PreviaSocial, String> {
 }
 
 pub(crate) fn arquivos_modpack(instancia: &Instance) -> Result<Vec<ArquivoSocial>, String> {
-    let mut arquivos = Vec::new();
-    for pasta in crate::comandos::modpacks::PASTAS_CONTEUDO_MODPACK {
-        coletar(
-            &instancia.path,
-            &instancia.path.join(pasta),
-            &mut arquivos,
-            true,
-            None,
-        )?;
-    }
+    let mut arquivos: Vec<ArquivoSocial> = Vec::new();
+    // Somente arquivos registrados pelo instalador pertencem ao modpack.
     let recibo = instancia.path.join("modpack-arquivos.json");
     if recibo.exists() {
         let caminhos: Vec<String> =
@@ -544,21 +536,6 @@ pub(crate) fn validar_url_referencia(endereco: &str) -> Result<(), String> {
         return Err("Origem de conteúdo inválida.".into());
     }
     Ok(())
-}
-
-/// Prévia para publicar um modpack Dome: todo o conteúdo (mods, resourcepacks e shaderpacks)
-/// entra sempre, e das demais pastas só os arquivos escolhidos.
-pub fn previa_modpack_dome(
-    instancia: &Instance,
-    configuracoes: &[String],
-) -> Result<PreviaSocial, String> {
-    let caminhos: Vec<String> = previa_rapida(instancia)?
-        .arquivos
-        .into_iter()
-        .filter(|a| !a.configuracao || configuracoes.contains(&a.caminho))
-        .map(|a| a.caminho)
-        .collect();
-    previa_selecionada(instancia, &caminhos)
 }
 
 /// Referencia pelo CurseForge o conteúdo que o Modrinth não identificou. Arquivos que o

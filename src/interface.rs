@@ -36,6 +36,7 @@ mod componentes;
 mod configuracoes;
 mod cores;
 mod criar_instancia;
+mod dome_id;
 mod editor_icone;
 mod encaminhamento;
 mod explorar;
@@ -219,6 +220,7 @@ struct Launcher {
     conta: Option<String>,
     login: login::Login,
     onboarding: bool,
+    pedido_site: Option<String>,
     social_dome: social::PainelSocial,
     perfil_tela: perfil::TelaPerfil,
     favoritos: favoritos::Favoritos,
@@ -290,6 +292,11 @@ impl Launcher {
             }
         })
         .detach();
+        let pedido_site = convite
+            .as_deref()
+            .and_then(encaminhamento::pedido_site)
+            .map(str::to_owned);
+        let convite = convite.filter(|_| pedido_site.is_none());
         let (social_dome, eventos_sociais) =
             social::PainelSocial::novo(&runtime, convite, janela, cx);
         cx.observe_window_activation(janela, |tela, w, cx| {
@@ -317,6 +324,7 @@ impl Launcher {
             conta: None,
             login: login::Login::default(),
             onboarding: false,
+            pedido_site,
             social_dome,
             perfil_tela: perfil::TelaPerfil::novo(janela, cx),
             favoritos: favoritos::Favoritos::novo(janela, cx),
@@ -730,7 +738,12 @@ impl Launcher {
                         janela.activate_window();
                         if let Some(convite) = convite {
                             let _ = tela.update(app, |tela, cx| {
-                                tela.receber_link_compartilhamento(convite, janela, cx);
+                                if let Some(id) = encaminhamento::pedido_site(&convite) {
+                                    tela.pedido_site.get_or_insert_with(|| id.to_owned());
+                                    cx.notify();
+                                } else {
+                                    tela.receber_link_compartilhamento(convite, janela, cx);
+                                }
                             });
                         }
                     })
@@ -1571,6 +1584,7 @@ impl Render for Launcher {
                 self.modal_novidades(janela, cx)
                     .map(|el| animacoes::camada("entrada-novidades", el, 0., 22.)),
             )
+            .children(self.modal_site(cx))
     }
 }
 

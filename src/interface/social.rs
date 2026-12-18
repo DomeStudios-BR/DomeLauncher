@@ -25,6 +25,7 @@ use super::{
 };
 
 mod amigos;
+pub(super) use amigos::imagem_social as miniatura_url;
 mod atividade;
 pub(super) mod compartilhamentos;
 mod conversa;

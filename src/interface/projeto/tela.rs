@@ -31,11 +31,12 @@ impl Launcher {
             .as_ref()
             .and_then(|dados| dados.as_ref().ok());
         let instalando = self.operacao.as_deref() == Some("instalar-projeto");
-        let instalado = (!modpack || troca)
-            && tela
-                .selecionada()
-                .is_some_and(|versao| tela.instalada(versao, &projeto.tipo));
+        let instalado = tela
+            .selecionada()
+            .is_some_and(|versao| tela.instalada(versao, &projeto.tipo));
+        let varias_copias = modpack && !troca && tela.instalados.len() > 1;
         let disponivel = self.operacao.is_none()
+            && !varias_copias
             && !instalado
             && self.estado.is_some()
             && (modpack || tela.destino.is_some())
@@ -53,10 +54,14 @@ impl Launcher {
         let rotulo = if instalando && troca {
             tela.progresso
                 .as_ref()
-                .map(|p| format!("Trocando versão… {}%", p.porcentagem))
+                .map(|p| format!("Atualizando… {}%", p.porcentagem))
                 .unwrap_or_else(|| "Trocando versão…".into())
         } else if instalado {
-            (if troca { "Instalada" } else { "Instalado" }).into()
+            "Instalado".into()
+        } else if varias_copias {
+            "Escolha a cópia na Biblioteca".into()
+        } else if tela.atualizacao_disponivel() {
+            "Atualizar".into()
         } else if instalando {
             tela.progresso
                 .as_ref()
@@ -745,7 +750,17 @@ impl Launcher {
                                     .flex()
                                     .gap_2()
                                     .items_center()
-                                    .child(icone("pacote", 16.))
+                                    .child(
+                                        match crate::interface::social::miniatura_url(
+                                            item.icone.as_deref(),
+                                            32.,
+                                        ) {
+                                            Some(imagem) => {
+                                                imagem.rounded(px(5.)).into_any_element()
+                                            }
+                                            None => icone("pacote", 24.).into_any_element(),
+                                        },
+                                    )
                                     .child(div().flex().flex_col().child(item.nome.clone()).child(
                                         div().text_xs().text_color(rgba(0xffffff80)).child(
                                             if item.versao.is_empty() {

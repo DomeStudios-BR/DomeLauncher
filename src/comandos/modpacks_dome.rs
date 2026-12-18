@@ -210,6 +210,10 @@ pub async fn gerenciar_modpacks_dome(
         }
         "buscar-servidores" => cliente.get(format!("{endpoint}/servidores")).query(&[
             (
+                "tipo",
+                dados["tipo"].as_str().unwrap_or_default().to_string(),
+            ),
+            (
                 "busca",
                 dados["busca"].as_str().unwrap_or_default().to_string(),
             ),
@@ -219,7 +223,7 @@ pub async fn gerenciar_modpacks_dome(
         "permissao" | "meus" | "projetos" => cliente
             .get(format!("{endpoint}/{acao}"))
             .bearer_auth(token_publicador()?),
-        "enviar" | "moderar" => {
+        "enviar" | "moderar" | "trusted" => {
             validar_id(&identificador)?;
             cliente
                 .post(format!("{endpoint}/{identificador}/{acao}"))
@@ -236,6 +240,16 @@ pub async fn gerenciar_modpacks_dome(
                 .patch(format!("{endpoint}/servidores/{identificador}"))
                 .bearer_auth(token_publicador()?)
                 .json(&dados)
+        }
+        "revisar-versao" => {
+            validar_id(&identificador)?;
+            let versao = dados["versaoId"].as_str().unwrap_or_default();
+            validar_id(versao)?;
+            cliente
+                .get(format!(
+                    "{endpoint}/{identificador}/versoes/{versao}/revisao"
+                ))
+                .bearer_auth(token_publicador()?)
         }
         "minhas-versoes" => {
             validar_id(&identificador)?;
@@ -377,14 +391,14 @@ async fn hospedar_arquivo_dome(
     Ok(url)
 }
 
-/// Publica uma versão a partir de uma instância. Mods, resourcepacks e shaderpacks entram sempre,
+/// Publica uma versão a partir de uma instância. Mods, resourcepacks e shaders selecionados entram
 /// como referência ao Modrinth, ao CurseForge ou a uma cópia hospedada pela Dome; o `.dome`
 /// leva apenas o manifesto e as configurações escolhidas.
 pub async fn publicar_instancia_modpack_dome(
     api_base_url: String,
     projeto_id: String,
     instance_id: String,
-    arquivos_configuracao: Vec<String>,
+    arquivos_selecionados: Vec<String>,
     dados: Value,
     state: &LauncherState,
 ) -> Result<Value, String> {
@@ -395,7 +409,7 @@ pub async fn publicar_instancia_modpack_dome(
         crate::comandos::instancia_sistema::obter_instancia_por_id(state, &instance_id)?;
     let copia = instancia.clone();
     let mut previa = tokio::task::spawn_blocking(move || {
-        pacotes_sociais::previa_modpack_dome(&copia, &arquivos_configuracao)
+        pacotes_sociais::previa_selecionada(&copia, &arquivos_selecionados)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -479,7 +493,7 @@ pub async fn instalar_modpack_dome(
         .as_array()
         .and_then(|lista| lista.iter().find(|item| item["id"] == versao_id))
         .ok_or("Versão não encontrada.")?;
-    let mut existente = if let Some(id) = instancia_id {
+    let existente = if let Some(id) = instancia_id {
         let instancia = crate::comandos::instancia_sistema::obter_instancia_por_id(state, &id)?;
         if state.obter_pid_instancia(&id).is_some() {
             return Err("Feche o jogo antes de atualizar.".into());
@@ -628,17 +642,8 @@ pub async fn instalar_modpack_dome(
         processos_instancias: state.processos_instancias.clone(),
         instances_path: state.instances_path.clone(),
     };
-    if let Some((instancia, anterior)) = &mut existente {
-        for arquivo in pacotes_sociais::arquivos_modpack(instancia)? {
-            if !anterior
-                .arquivos
-                .iter()
-                .any(|a| a.caminho == arquivo.caminho)
-            {
-                anterior.arquivos.push(arquivo);
-            }
-        }
-    }
+    // O vínculo original define o que o pacote instalou. Arquivos adicionados
+    // pelo jogador não devem entrar na lista de remoção da versão anterior.
     let info: crate::comandos::modpacks::ModpackInfo = serde_json::from_value(json!({
         "projectId": projeto_id, "versionId": versao_id, "name": projeto["title"],
         "author": projeto["author"], "icon": projeto["icon_url"], "slug": projeto["slug"],

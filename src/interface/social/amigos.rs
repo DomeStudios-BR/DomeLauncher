@@ -230,7 +230,7 @@ pub(super) fn avatar_amigo(amigo: &AmigoLauncherApi, lado: f32) -> Div {
         )
 }
 
-pub(super) fn imagem_social(fonte: Option<&str>, lado: f32) -> Option<gpui::Img> {
+pub(in crate::interface) fn imagem_social(fonte: Option<&str>, lado: f32) -> Option<gpui::Img> {
     let url = url::Url::parse(fonte?).ok()?;
     if url.scheme() != "https" {
         return None;

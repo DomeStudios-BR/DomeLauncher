@@ -629,8 +629,12 @@ Projetos da Dome não são mesclados com projetos externos pelo nome.
 A publicação separa o projeto (nome, resumo, descrição Markdown e foto PNG) das versões imutáveis
 (número, notas e canal estável/beta/alpha). Projetos sem versão ficam fora da busca.
 A criação de modpack exige uma instância da biblioteca ou um arquivo `.dome` e envia a primeira versão para análise no mesmo fluxo.
-`Projetos` no menu lateral reúne modpacks, servidores Java e moderação. Modpacks têm criação em cinco etapas
-(conteúdo, informações, descrição, versão e revisão) e abas de gestão (informações, descrição, versões e configurações).
+`Projetos` reúne os modpacks e servidores Java do autor em uma única lista. Só moderadores veem as abas Projetos e Moderação.
+Ao salvar um servidor, `modpack` pode conter os IDs `projeto` e `versao` de uma versão publicada do próprio autor.
+Enviar `null` remove o vínculo. Omitir o campo numa edição preserva o vínculo anterior.
+O catálogo aceita `tipo=modpack` e `tipo=vanilla`. Se a versão vinculada sair do ar, o servidor fica oculto até o vínculo voltar a ser válido.
+Modpacks têm criação em quatro etapas
+(conteúdo, informações, versão e revisão) e abas de gestão (informações, descrição, versões e configurações).
 `Publicar modpack` no menu da biblioteca é a única entrada que abre o editor em modal, com instância e nome preenchidos.
 Ambas as apresentações reutilizam os mesmos campos e operações.
 A lista de instâncias omite qualquer instalação com `modpack.json` reconhecido por `get_modpack_info`.
@@ -646,8 +650,9 @@ A moderação no launcher usa o ID de Discord vinculado ao perfil Dome e compara
 projetos, exceto se `publicadorModpacks` estiver explicitamente desativado. Revogar bloqueia
 novos projetos, edições, retiradas, exclusões e versões, preservando as publicações existentes.
 A API revalida a permissão sob a mesma trava da alteração e da revogação.
-Projetos ficam públicos após aprovação. Mudanças nos dados ou a inclusão de uma versão voltam o projeto
-a rascunho e exigem nova análise. Projetos publicados antes da moderação mantêm a publicação até uma alteração
+Alterar os dados salva um rascunho. A API grava cada nova versão já em análise. Somente projetos pendentes podem ser aprovados.
+Para autores Trusted, novas versões e envios explícitos de modpacks ou servidores são publicados imediatamente.
+Conceder ou remover Trusted mantém o estado dos projetos existentes. Projetos publicados antes da moderação mantêm a publicação até uma alteração
 ou retirada. Uma decisão usa a revisão enviada ao moderador e falha se o projeto tiver mudado.
 Na aba Moderação, o cartão mostra a foto do modpack e reúne as decisões no menu de três pontos.
 Retirar do Explorar confirma a retirada sem nota para o autor. Retirar com nota registra uma nota opcional junto da decisão.
@@ -660,6 +665,8 @@ As rotas ficam em `/api/launcher/modpacks`:
 - `GET /servidores`: catálogo público de servidores Dome com busca e paginação. O Explorar também mantém a fonte Modrinth.
 - `POST /servidores` e `PATCH /servidores/:id`: sessão Dome, permissão e autoria; grava nome, descrição e endereço Java em rascunho.
 - `POST /:id/enviar`: o autor encaminha o projeto para análise. Modpacks precisam de uma versão salva.
+- `POST /:perfilId/trusted` recebe `{ trusted: boolean }` do administrador. O menu de três pontos da moderação mostra a ação correspondente.
+- `GET /:id/versoes/:versao/revisao` lista os caminhos do pacote e do manifesto para o moderador, mesmo antes da publicação, sem contabilizar downloads.
 - `POST /:id/moderar`: o moderador envia `acao`, `revisao` e `motivo` opcional para aprovar, rejeitar ou retirar.
 - `POST /` e `PATCH /:id`: sessão Dome, permissão e autoria; foto opcional em Data URL PNG preparado pelo criador de ícones, sem limite específico de 1 MiB (o corpo JSON mantém seu limite global de 2 MiB).
 - `POST /:id/versoes`: sessão Dome, permissão e autoria; salva um `.dome` validado, sem substituir versões existentes.
@@ -689,8 +696,8 @@ para UTC com sufixo `Z`. A API também aceita datas RFC3339 com fuso e nomes com
 em pacotes já exportados, mantendo a validação de loaders conhecidos, compatibilidade e versão do carregador.
 A publicação a partir de uma instância reutiliza a exportação social com referências oficiais Modrinth,
 SHA-256 e arquivos locais quando não reconhecidos. Reutiliza a árvore de seleção das transferências sociais para o autor escolher pastas e arquivos,
-sem selecionar conteúdo automaticamente. Mostra toda a prévia da instância; conteúdo fora das pastas permitidas e arquivos de opções/servidores fica visível,
-com seleção desabilitada. A publicação mantém as regras da API para pacotes públicos. Ao enviar um arquivo exportado, o Rust remove `instance.json` e metadados privados do manifesto.
+mostrando apenas os arquivos aceitos pela API. Mods, resource packs e shaders começam marcados e podem ser desmarcados.
+A publicação mantém as regras da API para pacotes públicos. Ao enviar um arquivo exportado, o Rust remove `instance.json` e metadados privados do manifesto.
 A API recusa mundos, credenciais, caminhos inseguros, arquivos fora das pastas permitidas e referências externas
 fora de `cdn.modrinth.com`.
 

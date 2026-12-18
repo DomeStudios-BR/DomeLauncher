@@ -104,8 +104,13 @@ fn preservar_pessoais(
         ]
         .contains(&primeiro)
             || (["modpack-dome.json", "modpack-publico.json"].contains(&arquivo_vinculo)
-                && ["modpack-dome.json", "modpack-publico.json", "modpack.json"]
-                    .contains(&primeiro))
+                && [
+                    "modpack-dome.json",
+                    "modpack-publico.json",
+                    "modpack.json",
+                    "modpack-arquivos.json",
+                ]
+                .contains(&primeiro))
             || gerenciados.iter().any(|a| a.caminho == nome)
         {
             continue;
@@ -246,7 +251,55 @@ fn publicar_preparada(
                 }
             }
         }
-        let locais = pacotes_sociais::previa(antiga)?.arquivos;
+        // Arquivos pessoais fora dos manifestos podem ter nomes locais válidos
+        // que não são portáveis para um pacote (por exemplo, servidor:porta).
+        let caminhos = anterior
+            .arquivos
+            .iter()
+            .chain(&novo.arquivos)
+            .map(|arquivo| arquivo.caminho.clone())
+            .collect::<Vec<_>>();
+        let locais = pacotes_sociais::previa_selecionada(antiga, &caminhos)?.arquivos;
+        if matches!(
+            arquivo_vinculo,
+            "modpack-dome.json" | "modpack-publico.json"
+        ) {
+            // Um arquivo pessoal pode passar a existir no pacote novo. Mantenha a
+            // cópia do jogador e não a reivindique nas próximas atualizações.
+            let antigos: std::collections::HashSet<_> = anterior
+                .arquivos
+                .iter()
+                .map(|a| a.caminho.as_str())
+                .collect();
+            let pessoais: std::collections::HashSet<_> = locais
+                .iter()
+                .map(|a| a.caminho.as_str())
+                .filter(|nome| {
+                    !antigos.contains(nome)
+                        && crate::comandos::modpacks::caminho_conteudo_permitido(nome)
+                })
+                .collect();
+            for arquivo in &novo.arquivos {
+                if pessoais.contains(arquivo.caminho.as_str()) {
+                    pacotes_sociais::validar_nome(&arquivo.caminho)?;
+                    let caminho = crate::comandos::instancia_sistema::validar_caminho_dentro_raiz(
+                        &origem,
+                        &origem.join(&arquivo.caminho),
+                    )?;
+                    std::fs::remove_file(caminho).map_err(|e| e.to_string())?;
+                }
+            }
+            novo.arquivos
+                .retain(|a| !pessoais.contains(a.caminho.as_str()));
+            if arquivo_vinculo == "modpack-publico.json" {
+                let caminhos: Vec<_> = novo.arquivos.iter().map(|a| &a.caminho).collect();
+                std::fs::write(
+                    origem.join("modpack-arquivos.json"),
+                    serde_json::to_vec(&caminhos).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
         let mut conflitos: Vec<String> = anterior
             .arquivos
             .iter()
@@ -696,6 +749,9 @@ mod testes {
         std::fs::write(antiga.path.join("options.txt"), b"opcoes pessoais").unwrap();
         let preparada = instancia(&raiz.join("preparacao"), "nova", b"atualizado");
         std::fs::write(preparada.path.join("options.txt"), b"padrao do pacote").unwrap();
+        std::fs::write(antiga.path.join("mods/pessoal.jar"), b"meu mod").unwrap();
+        std::fs::write(antiga.path.join("mods/extra.jar"), b"extra").unwrap();
+        std::fs::write(preparada.path.join("mods/pessoal.jar"), b"padrao").unwrap();
         let mut opcoes = anterior.arquivos[0].clone();
         opcoes.caminho = "options.txt".into();
         anterior.arquivos.push(opcoes);
@@ -706,6 +762,22 @@ mod testes {
         let instalada =
             publicar_modpack_local(&state, preparada, Some((antiga, anterior)), novo).unwrap();
         assert_eq!(instalada.id, "original");
+        assert_eq!(
+            std::fs::read(instalada.path.join("mods/pessoal.jar")).unwrap(),
+            b"meu mod"
+        );
+        assert_eq!(
+            std::fs::read(instalada.path.join("mods/extra.jar")).unwrap(),
+            b"extra"
+        );
+        let recibo: VinculoSocial = serde_json::from_slice(
+            &std::fs::read(instalada.path.join("modpack-dome.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(!recibo
+            .arquivos
+            .iter()
+            .any(|a| a.caminho == "mods/pessoal.jar"));
         assert!(instalada.path.join("modpack-dome.json").exists());
         assert!(!instalada.path.join("compartilhamento.json").exists());
         assert_eq!(

@@ -51,7 +51,7 @@ pub(crate) struct Consulta {
 
 impl Consulta {
     fn usar_dome(&self) -> bool {
-        self.fonte == Fonte::Dome || (self.fonte == Fonte::Todas && self.tipo == Tipo::Todos)
+        self.fonte != Fonte::Modrinth
     }
 
     fn usar_modrinth(&self) -> bool {
@@ -195,7 +195,7 @@ impl Servidor {
                 description: String::new(),
                 author: String::new(),
                 icon_url: conteudo.project_icon.clone().unwrap_or_default(),
-                source: "modrinth".into(),
+                source: if self.dome { "dome" } else { "modrinth" }.into(),
                 tipo: "modpack".into(),
                 downloads: None,
             },
@@ -228,6 +228,7 @@ pub(crate) async fn consultar(consulta: Consulta) -> Result<Resultado, String> {
             None,
             Some(serde_json::json!({
                 "busca": consulta.busca.trim(),
+                "tipo": match consulta.tipo { Tipo::Todos => "", Tipo::Vanilla => "vanilla", Tipo::Modpack => "modpack" },
                 "limit": limite,
                 "offset": consulta.pagina.saturating_mul(limite),
             })),
@@ -292,6 +293,18 @@ pub(crate) async fn preparar_modpack(
         }
     }
 
+    if compativeis.is_empty() && projeto.source == "dome" {
+        return modpacks_dome::instalar_modpack_dome(
+            api_publica(),
+            projeto.id,
+            versao,
+            None,
+            false,
+            estado,
+            progresso,
+        )
+        .await;
+    }
     if compativeis.is_empty() {
         return atualizacao_modpacks::instalar_modpack_publico(
             estado, projeto, versao, None, progresso,
@@ -310,6 +323,19 @@ pub(crate) async fn preparar_modpack(
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn servidor_dome_mantem_origem_e_versao_do_modpack() {
+        let mut servidor: Servidor = serde_json::from_value(serde_json::json!({
+            "project_id":"servidor","name":"SMP","minecraft_java_server":{"address":"mc.example.org",
+            "content":{"kind":"modpack","project_id":"pacote","project_name":"Meu pacote","version_id":"versao"}}
+        })).unwrap();
+        servidor.dome = true;
+        let (projeto, versao) = servidor.modpack().unwrap();
+        assert_eq!(projeto.source, "dome");
+        assert_eq!(projeto.id, "pacote");
+        assert_eq!(versao.as_deref(), Some("versao"));
+    }
 
     #[test]
     fn combina_fontes_e_preserva_a_paginacao_de_cada_catalogo() {
@@ -339,11 +365,11 @@ mod testes {
         );
 
         consulta.tipo = Tipo::Modpack;
-        assert!(!consulta.usar_dome());
+        assert!(consulta.usar_dome());
         let parametros = consulta.parametros_modrinth();
         assert_eq!(parametros[2].1, "project_types = minecraft_java_server AND minecraft_java_server.content.kind = modpack");
-        assert_eq!(parametros[3].1, "20");
-        assert_eq!(parametros[4].1, "40");
+        assert_eq!(parametros[3].1, "10");
+        assert_eq!(parametros[4].1, "20");
 
         consulta.fonte = Fonte::Dome;
         assert!(consulta.usar_dome());

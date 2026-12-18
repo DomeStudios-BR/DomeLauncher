@@ -171,6 +171,7 @@ pub struct SolicitacaoRecebidaAmizadeApi {
     pub de_perfil_id: String,
     pub de_handle: Option<String>,
     pub de_nome: String,
+    pub avatar_url: Option<String>,
     pub criado_em: String,
 }
 
@@ -181,6 +182,7 @@ pub struct SolicitacaoEnviadaAmizadeApi {
     pub para_perfil_id: String,
     pub para_handle: Option<String>,
     pub para_nome: String,
+    pub avatar_url: Option<String>,
     pub criado_em: String,
 }
 

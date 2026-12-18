@@ -340,7 +340,7 @@ mod testes {
     }
 
     #[test]
-    fn troca_remove_mods_antigos_e_adicionais_preserva_mundo_e_guarda_backup() {
+    fn troca_remove_mods_antigos_preserva_adicionais_mundo_e_backup() {
         let raiz = std::env::temp_dir().join(format!("dome-troca-teste-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&raiz).unwrap();
         let _limpeza =
@@ -362,7 +362,7 @@ mod testes {
         std::fs::write(antiga.path.join("openloader/antigo.json"), b"config antiga").unwrap();
         std::fs::write(
             antiga.path.join("modpack-arquivos.json"),
-            b"[\"openloader/antigo.json\"]",
+            b"[\"mods/antigo.jar\",\"openloader/antigo.json\"]",
         )
         .unwrap();
         std::fs::write(antiga.path.join("options.txt"), b"opcoes pessoais").unwrap();
@@ -394,7 +394,10 @@ mod testes {
         assert_eq!(instalada.loader_type.as_deref(), Some("Forge"));
         assert_eq!(instalada.memory, Some(8192));
         assert!(!instalada.path.join("mods/antigo.jar").exists());
-        assert!(!instalada.path.join("mods/adicional.jar.disabled").exists());
+        assert_eq!(
+            std::fs::read(instalada.path.join("mods/adicional.jar.disabled")).unwrap(),
+            b"adicional"
+        );
         assert!(!instalada.path.join("openloader/antigo.json").exists());
         assert_eq!(
             std::fs::read(instalada.path.join("mods/novo.jar")).unwrap(),

@@ -536,18 +536,32 @@ impl Launcher {
                         .flex_shrink_0()
                         .child(
                             div()
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(pedido.de_nome.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(9.))
-                                .text_color(rgba(0xffffff4d))
-                                .child(format!(
-                                    "{handle}{}",
-                                    tempo_relativo(Some(&pedido.criado_em))
-                                )),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(avatar_pedido(&pedido.de_nome, pedido.avatar_url.as_deref()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(11.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(pedido.de_nome.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(9.))
+                                                .text_color(rgba(0xffffff4d))
+                                                .child(format!(
+                                                    "{handle}{}",
+                                                    tempo_relativo(Some(&pedido.criado_em))
+                                                )),
+                                        ),
+                                ),
                         )
                         .child(
                             div().flex().gap_1p5().mt_2().children(
@@ -583,7 +597,18 @@ impl Launcher {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(div().text_size(px(11.)).child(pedido.para_nome.clone()))
+                        .child(avatar_pedido(
+                            &pedido.para_nome,
+                            pedido.avatar_url.as_deref(),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(11.))
+                                .child(pedido.para_nome.clone()),
+                        )
                         .child(
                             acao(id("cancelar", &pedido.id), "Cancelar", "fechar")
                                 .py_1p5()
@@ -604,4 +629,20 @@ fn texto_central(texto: &'static str) -> Div {
         .text_size(px(10.))
         .text_color(rgba(0xffffff4d))
         .child(texto)
+}
+
+fn avatar_pedido(nome: &str, url: Option<&str>) -> Div {
+    let avatar = imagem_social(url, 30.);
+    div()
+        .size(px(30.))
+        .rounded(px(6.))
+        .overflow_hidden()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0xffffff12))
+        .text_size(px(11.))
+        .when(avatar.is_none(), |d| d.child(iniciais(nome)))
+        .children(avatar)
 }

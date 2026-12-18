@@ -22,8 +22,7 @@ use dados::{
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Aba {
     #[default]
-    Modpacks,
-    Servidores,
+    Projetos,
     Moderacao,
 }
 
@@ -31,7 +30,6 @@ enum Aba {
 enum Etapa {
     Conteudo,
     Informacoes,
-    Descricao,
     Versao,
     Revisao,
     Versoes,
@@ -39,25 +37,18 @@ enum Etapa {
 }
 
 impl Etapa {
-    const CRIACAO: [Self; 5] = [
+    const CRIACAO: [Self; 4] = [
         Self::Conteudo,
         Self::Informacoes,
-        Self::Descricao,
         Self::Versao,
         Self::Revisao,
     ];
-    const GESTAO: [Self; 4] = [
-        Self::Informacoes,
-        Self::Descricao,
-        Self::Versoes,
-        Self::Configuracoes,
-    ];
+    const GESTAO: [Self; 3] = [Self::Informacoes, Self::Versoes, Self::Configuracoes];
 
     fn titulo(self) -> &'static str {
         match self {
             Self::Conteudo => "Conteúdo",
             Self::Informacoes => "Informações",
-            Self::Descricao => "Descrição",
             Self::Versao => "Versão",
             Self::Revisao => "Revisão",
             Self::Versoes => "Versões",
@@ -100,6 +91,8 @@ struct Editor {
     conteudo: Option<Conteudo>,
     previa: Option<Result<PreviaSocial, String>>,
     consulta_conteudo: u64,
+    arquivos_abertos: bool,
+    pastas_abertas: HashSet<String>,
     selecionados: HashSet<String>,
     canal: &'static str,
     versoes: Option<Result<Vec<Versao>, String>>,
@@ -137,13 +130,12 @@ impl Editor {
         match &self.conteudo {
             Some(Conteudo::Arquivo(arquivo)) => Ok(Conteudo::Arquivo(arquivo.clone())),
             Some(Conteudo::Instancia(id)) => {
-                let previa = self
-                    .previa
+                self.previa
                     .as_ref()
                     .ok_or("Aguarde a leitura dos arquivos da instância.")?
                     .as_ref()
                     .map_err(Clone::clone)?;
-                if dados::precisa_selecao(previa) && self.selecionados.is_empty() {
+                if self.selecionados.is_empty() {
                     return Err("Selecione os arquivos ou pastas que deseja publicar.".into());
                 }
                 Ok(Conteudo::Instancia(id.clone()))
@@ -172,7 +164,21 @@ impl Editor {
     }
 }
 
+#[derive(Clone)]
+struct OpcaoPacote(Option<dados::Vinculo>, gpui::SharedString);
+
+impl gpui_component::select::SelectItem for OpcaoPacote {
+    type Value = Option<dados::Vinculo>;
+    fn title(&self) -> gpui::SharedString {
+        self.1.clone()
+    }
+    fn value(&self) -> &Self::Value {
+        &self.0
+    }
+}
+
 struct EditorServidor {
+    pacote: Entity<gpui_component::select::SelectState<Vec<OpcaoPacote>>>,
     id: Option<String>,
     nome: Campo,
     resumo: Campo,
@@ -207,6 +213,8 @@ pub(super) struct TelaProjetos {
     moderar: Option<Moderar>,
     menu: Option<String>,
     detalhes: Option<String>,
+    versao_revisada: Option<String>,
+    inventario: Option<Result<Vec<String>, String>>,
     confirmacao: Option<Confirmacao>,
     modal: bool,
     pub(super) ocupado: bool,
@@ -219,11 +227,13 @@ pub(super) struct TelaProjetos {
 
 impl TelaProjetos {
     pub fn nova(janela: &mut Window, cx: &mut Context<Launcher>) -> Self {
-        let busca = campo("", None, janela, cx);
+        let busca = cx.new(|cx| {
+            InputState::new(janela, cx).placeholder("Buscar por nome, autor ou endereço…")
+        });
         observar_busca(&busca, cx);
         Self {
             busca,
-            aba: Aba::Modpacks,
+            aba: Aba::Projetos,
             filtro_estado: None,
             perfil: None,
             lista: None,
@@ -233,6 +243,8 @@ impl TelaProjetos {
             moderar: None,
             menu: None,
             detalhes: None,
+            versao_revisada: None,
+            inventario: None,
             confirmacao: None,
             modal: false,
             ocupado: false,
@@ -251,6 +263,8 @@ impl TelaProjetos {
         self.confirmacao = None;
         self.menu = None;
         self.detalhes = None;
+        self.versao_revisada = None;
+        self.inventario = None;
         self.modal = false;
         self.edicao += 1;
     }
@@ -296,7 +310,7 @@ impl Launcher {
         tela.sessao += 1;
         tela.consulta += 1;
         tela.lista = None;
-        tela.aba = Aba::Modpacks;
+        tela.aba = Aba::Projetos;
         tela.instancias.clear();
         tela.ocupado = false;
         tela.erro = None;
@@ -309,6 +323,9 @@ impl Launcher {
         let Some(perfil) = self.projetos.perfil.clone() else {
             return;
         };
+        self.projetos.detalhes = None;
+        self.projetos.versao_revisada = None;
+        self.projetos.inventario = None;
         self.projetos.consulta += 1;
         let consulta = self.projetos.consulta;
         let servico = self.social_dome.servico.clone();
@@ -337,7 +354,7 @@ impl Launcher {
                 match resultado {
                     Ok((lista, instancias)) => {
                         if !lista.pode_moderar && tela.projetos.aba == Aba::Moderacao {
-                            tela.projetos.aba = Aba::Modpacks;
+                            tela.projetos.aba = Aba::Projetos;
                         }
                         let imagens: Vec<_> = lista
                             .projetos
@@ -414,7 +431,7 @@ impl Launcher {
                 Etapa::Conteudo
             },
             nome: campo(obter(|p| &p.nome), None, janela, cx),
-            resumo: campo(obter(|p| &p.descricao), Some(3), janela, cx),
+            resumo: campo(obter(|p| &p.descricao), None, janela, cx),
             corpo: cx.new(|cx| descricao::Visual::novo(obter(|p| &p.corpo), cx)),
             numero: campo(
                 if projeto.is_some() { "" } else { "1.0.0" },
@@ -431,6 +448,8 @@ impl Launcher {
             conteudo: None,
             previa: None,
             consulta_conteudo: 0,
+            arquivos_abertos: false,
+            pastas_abertas: HashSet::new(),
             selecionados: HashSet::new(),
             canal: "release",
             versoes: None,
@@ -557,6 +576,14 @@ impl Launcher {
                 };
                 if editor.consulta_conteudo != consulta {
                     return;
+                }
+                if let Ok(lista) = &previa {
+                    editor.selecionados = lista
+                        .arquivos
+                        .iter()
+                        .filter(|a| !a.configuracao && dados::caminho_publicavel(&a.caminho))
+                        .map(|a| a.caminho.clone())
+                        .collect();
                 }
                 editor.previa = Some(previa);
                 if editor.foto_pendente {
@@ -766,11 +793,11 @@ impl Launcher {
                                         .notas
                                         .update(cx, |campo, cx| campo.set_value("", janela, cx));
                                     if let Some(projeto) = editor.projeto.as_mut() {
-                                        projeto.estado = if resultado.resultado.is_ok() {
-                                            EstadoProjeto::Pendente
-                                        } else {
-                                            EstadoProjeto::Rascunho
-                                        };
+                                        projeto.estado = resultado
+                                            .resultado
+                                            .as_ref()
+                                            .copied()
+                                            .unwrap_or_default();
                                     }
                                     if resultado.resultado.is_err() {
                                         editor.etapa = Etapa::Configuracoes;
@@ -778,7 +805,10 @@ impl Launcher {
                                 }
                             }
                             match resultado.resultado {
-                                Ok(()) => {
+                                Ok(EstadoProjeto::Publicado) => {
+                                    tela.projetos.aviso = Some("Modpack publicado.".into())
+                                }
+                                Ok(_) => {
                                     tela.projetos.aviso =
                                         Some("Modpack enviado para análise.".into())
                                 }
@@ -856,7 +886,12 @@ impl Launcher {
                 match resultado {
                     Ok(resposta) => {
                         tela.projetos.confirmacao = None;
-                        tela.projetos.aviso = Some(aviso);
+                        tela.projetos.aviso =
+                            Some(if acao == "enviar" && resposta["publicado"] == true {
+                                "Projeto publicado.".into()
+                            } else {
+                                aviso
+                            });
                         match depois {
                             Depois::FecharServidor => tela.projetos.servidor = None,
                             Depois::FecharEditor => tela.limpar_editor_projetos(),
@@ -926,7 +961,42 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let dados = projeto.as_ref();
+        let atual = dados.and_then(|p| p.modpack.clone());
+        let mut opcoes = vec![OpcaoPacote(None, "Sem modpack".into())];
+        if let Some(Ok(lista)) = &self.projetos.lista {
+            for p in lista.projetos.iter().filter(|p| {
+                p.dono == lista.perfil_id
+                    && p.tipo != "servidor"
+                    && p.estado == EstadoProjeto::Publicado
+            }) {
+                for v in p.versoes.iter().rev().filter(|v| !v.id.is_empty()) {
+                    opcoes.push(OpcaoPacote(
+                        Some(dados::Vinculo {
+                            projeto: p.id.clone(),
+                            versao: v.id.clone(),
+                        }),
+                        format!("{} · {} · Minecraft {}", p.nome, v.numero, v.minecraft).into(),
+                    ));
+                }
+            }
+        }
+        let indice = opcoes.iter().position(|o| o.0 == atual).unwrap_or_else(|| {
+            opcoes.push(OpcaoPacote(
+                atual,
+                "Versão indisponível · escolha outra".into(),
+            ));
+            opcoes.len() - 1
+        });
+        let pacote = cx.new(|cx| {
+            gpui_component::select::SelectState::new(
+                opcoes,
+                Some(gpui_component::IndexPath::new(indice)),
+                janela,
+                cx,
+            )
+        });
         self.projetos.servidor = Some(EditorServidor {
+            pacote,
             id: dados.map(|p| p.id.clone()),
             nome: campo(
                 dados.map_or(String::new(), |p| p.nome.clone()),
@@ -978,10 +1048,37 @@ impl Launcher {
                 "criar-servidor"
             },
             projeto_id: editor.id.clone().unwrap_or_default(),
-            dados: Some(json!({ "nome": nome, "descricao": descricao, "endereco": endereco })),
+            dados: Some(
+                json!({ "nome": nome, "descricao": descricao, "endereco": endereco, "modpack": editor.pacote.read(cx).selected_value() }),
+            ),
             aviso: "Rascunho salvo.".into(),
         };
         self.alterar_projeto(comando, Depois::FecharServidor, cx);
+    }
+
+    fn revisar_versao(&mut self, projeto: String, versao: String, cx: &mut Context<Self>) {
+        self.projetos.versao_revisada = Some(versao.clone());
+        self.projetos.inventario = None;
+        cx.notify();
+        let consulta = self.projetos.consulta;
+        let servico = self.social_dome.servico.clone();
+        let dados = json!({"versaoId": versao});
+        let tarefa = self.runtime.spawn(async move {
+            servico.token().await?;
+            dados::consultar::<Vec<String>>("revisar-versao", Some(projeto), Some(dados)).await
+        });
+        cx.spawn(async move |tela, cx| {
+            let resultado = tarefa.await.map_err(|e| e.to_string()).and_then(|r| r);
+            let _ = tela.update(cx, |tela, cx| {
+                if tela.projetos.consulta == consulta
+                    && tela.projetos.versao_revisada.as_ref() == Some(&versao)
+                {
+                    tela.projetos.inventario = Some(resultado);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn pedir_moderacao(
@@ -1025,6 +1122,30 @@ impl Launcher {
             aviso: formulario.decisao.concluida().into(),
         };
         self.alterar_projeto(comando, Depois::FecharModeracao, cx);
+    }
+
+    fn confirmar_trusted(&mut self, projeto: &Projeto, cx: &mut Context<Self>) {
+        self.projetos.menu = None;
+        let ativar = !projeto.trusted;
+        let verbo = if ativar { "Conceder" } else { "Remover" };
+        self.projetos.confirmacao = Some(Confirmacao {
+            titulo: format!("{verbo} Trusted para {}?", projeto.autor),
+            descricao: if ativar {
+                "Os próximos envios de modpacks e servidores desta conta serão publicados sem análise.".into()
+            } else {
+                "Os próximos envios desta conta voltarão a passar pela análise.".into()
+            },
+            acao: "trusted",
+            projeto_id: projeto.dono.clone(),
+            dados: Some(json!({"trusted": ativar})),
+            aviso: if ativar {
+                "Trusted concedido."
+            } else {
+                "Trusted removido."
+            }
+            .into(),
+        });
+        cx.notify();
     }
 
     fn enviar_analise(&mut self, projeto: &Projeto, cx: &mut Context<Self>) {
@@ -1137,6 +1258,12 @@ impl Launcher {
     }
 
     pub(super) fn fechar_janela_projetos(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(editor) = self.projetos.editor.as_mut().filter(|e| e.arquivos_abertos) {
+            editor.arquivos_abertos = false;
+            editor.pastas_abertas.clear();
+            cx.notify();
+            return true;
+        }
         if self.projetos.confirmacao.is_none() && !self.projetos.modal {
             return false;
         }
