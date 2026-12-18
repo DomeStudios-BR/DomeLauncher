@@ -774,9 +774,139 @@ impl LauncherState {
         agora.signed_duration_since(inicio).num_seconds().max(0) as u64
     }
 
+    pub(crate) fn gravar_config(
+        caminho: &std::path::Path,
+        bytes: impl AsRef<[u8]>,
+    ) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut arquivo = tempfile::NamedTempFile::new_in(caminho.parent().unwrap())?;
+        arquivo.write_all(bytes.as_ref())?;
+        arquivo.as_file().sync_all()?;
+        arquivo.persist(caminho)?;
+        Ok(())
+    }
+
+    fn recuperar_config(caminho: &std::path::Path) -> Option<String> {
+        let pasta = caminho.parent()?;
+        let original = match std::fs::read(caminho) {
+            Ok(bytes) => {
+                if let Ok(texto) = std::str::from_utf8(&bytes) {
+                    if Self::ler_instancia_do_conteudo(texto).is_ok() {
+                        return Some(texto.to_owned());
+                    }
+                }
+                Some(bytes)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return None,
+        };
+        // O instalador grava o manifesto antes de concluir a criação.
+        if original.is_none()
+            && !pasta.join("logs/latest.log").is_file()
+            && !pasta.join("options.txt").is_file()
+        {
+            return None;
+        }
+        let ler = |nome: &str| {
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(pasta.join(nome)).ok()?).ok()
+        };
+        let manifesto = ler("version_manifest.json")?;
+        let seguro = |s: &str| {
+            !s.is_empty()
+                && !s.contains("..")
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
+        };
+        let versao = manifesto["id"].as_str().filter(|v| seguro(v))?;
+        let mut loader = "Vanilla";
+        let mut numero = None;
+        for (nome, tipo, prefixo) in [
+            (
+                "fabric_manifest.json",
+                "Fabric",
+                "net.fabricmc:fabric-loader:",
+            ),
+            ("forge_manifest.json", "Forge", "net.minecraftforge:forge:"),
+            (
+                "neoforge_manifest.json",
+                "NeoForge",
+                "net.neoforged:neoforge:",
+            ),
+        ] {
+            if !pasta.join(nome).try_exists().ok()? {
+                continue;
+            }
+            let perfil = ler(nome)?;
+            if numero.is_some() || perfil["inheritsFrom"].as_str().is_some_and(|v| v != versao) {
+                return None;
+            }
+            let valor = perfil["libraries"]
+                .as_array()?
+                .iter()
+                .find_map(|lib| lib["name"].as_str()?.strip_prefix(prefixo))?
+                .split(':')
+                .next()?;
+            let valor = valor.strip_prefix(&format!("{versao}-")).unwrap_or(valor);
+            if !seguro(valor) {
+                return None;
+            }
+            loader = tipo;
+            numero = Some(valor.to_owned());
+        }
+        let id = pasta.file_name()?.to_str()?;
+        let mut dados = serde_json::json!({
+            "id":id,"name":id,"path":pasta,"version":versao,
+            "mcType":if numero.is_some() {"Modded"} else {"Vanilla"},
+            "loaderType":loader,"loaderVersion":numero,"created":chrono::Utc::now().to_rfc3339()
+        });
+        if let Some(bytes) = &original {
+            if let Ok(antigo) = serde_json::from_slice::<serde_json::Value>(bytes) {
+                for chave in [
+                    "name",
+                    "created",
+                    "icon",
+                    "memory",
+                    "width",
+                    "height",
+                    "lastPlayed",
+                    "tempoTotalJogadoSegundos",
+                    "javaArgs",
+                    "mcArgs",
+                ] {
+                    if let Some(valor) = antigo.get(chave) {
+                        let mut tentativa = dados.clone();
+                        tentativa[chave] = valor.clone();
+                        if serde_json::from_value::<Instance>(tentativa.clone()).is_ok() {
+                            dados = tentativa;
+                        }
+                    }
+                }
+            }
+        }
+        let texto =
+            serde_json::to_string_pretty(&serde_json::from_value::<Instance>(dados).ok()?).ok()?;
+        if let Some(bytes) = original {
+            if std::fs::read(caminho).ok()? != bytes {
+                return None;
+            }
+            Self::gravar_config(
+                &pasta.join(format!("instance.json.{}.corrupt", uuid::Uuid::new_v4())),
+                bytes,
+            )
+            .ok()?;
+            Self::gravar_config(caminho, &texto).ok()?;
+        } else {
+            use std::io::Write;
+            let mut arquivo = tempfile::NamedTempFile::new_in(pasta).ok()?;
+            arquivo.write_all(texto.as_bytes()).ok()?;
+            arquivo.persist_noclobber(caminho).ok()?;
+        }
+        Some(texto)
+    }
+
     fn salvar_instancia_em_arquivo(caminho_config: &std::path::Path, instancia: &Instance) {
         if let Ok(conteudo) = serde_json::to_string_pretty(instancia) {
-            if let Err(erro) = std::fs::write(caminho_config, conteudo) {
+            if let Err(erro) = Self::gravar_config(caminho_config, conteudo) {
                 eprintln!(
                     "[Instâncias] Aviso: falha ao salvar atualização de tempo em {:?}: {}",
                     caminho_config, erro
@@ -844,7 +974,9 @@ impl LauncherState {
                     if caminho.is_absolute() {
                         caminho
                     } else {
-                        eprintln!("[Instâncias] Caminho configurado não é absoluto; usando o local padrão.");
+                        eprintln!(
+                            "[Instâncias] Caminho configurado não é absoluto; usando o local padrão."
+                        );
                         crate::comandos::configuracoes_java::get_default_instances_path()
                     }
                 }
@@ -1137,90 +1269,84 @@ impl LauncherState {
             for entry in entries.flatten() {
                 if entry.path().is_dir() {
                     let config_path = entry.path().join("instance.json");
-                    if config_path.exists() {
-                        if let Ok(content) = std::fs::read_to_string(&config_path) {
-                            match Self::ler_instancia_do_conteudo(&content) {
-                                Ok((mut instance, recuperada)) => {
-                                    let pasta_nome =
-                                        entry.file_name().to_string_lossy().to_string();
-                                    let mut precisa_salvar = recuperada;
+                    if let Some(content) = Self::recuperar_config(&config_path) {
+                        match Self::ler_instancia_do_conteudo(&content) {
+                            Ok((mut instance, recuperada)) => {
+                                let pasta_nome = entry.file_name().to_string_lossy().to_string();
+                                let mut precisa_salvar = recuperada;
 
-                                    // Garantir que id e path reflitam o diretório real no disco (cura instâncias dessincronizadas)
-                                    if instance.id != pasta_nome {
-                                        instance.id = pasta_nome.clone();
-                                        precisa_salvar = true;
-                                    }
-                                    if instance.path != entry.path() {
-                                        instance.path = entry.path();
-                                        precisa_salvar = true;
-                                    }
-                                    if instance.name.trim().is_empty() {
-                                        instance.name = pasta_nome.clone();
-                                        precisa_salvar = true;
-                                    }
+                                // Garantir que id e path reflitam o diretório real no disco (cura instâncias dessincronizadas)
+                                if instance.id != pasta_nome {
+                                    instance.id = pasta_nome.clone();
+                                    precisa_salvar = true;
+                                }
+                                if instance.path != entry.path() {
+                                    instance.path = entry.path();
+                                    precisa_salvar = true;
+                                }
+                                if instance.name.trim().is_empty() {
+                                    instance.name = pasta_nome.clone();
+                                    precisa_salvar = true;
+                                }
 
-                                    let id = instance.id.clone();
-                                    if instance.last_played.as_deref() == Some("Nunca") {
-                                        instance.last_played = None;
-                                        precisa_salvar = true;
-                                    }
+                                let id = instance.id.clone();
+                                if instance.last_played.as_deref() == Some("Nunca") {
+                                    instance.last_played = None;
+                                    precisa_salvar = true;
+                                }
 
-                                    // Para instâncias de modpack antigas, recuperar ícone real salvo em modpack.json.
-                                    let icone_generico = instance
-                                        .icon
-                                        .as_deref()
-                                        .map(|icone| icone.contains("api.dicebear.com"))
-                                        .unwrap_or(true);
-                                    if icone_generico {
-                                        let caminho_modpack = entry.path().join("modpack.json");
-                                        if caminho_modpack.exists() {
-                                            let mut encontrou_icone_modpack = false;
-                                            if let Ok(conteudo_modpack) =
-                                                std::fs::read_to_string(&caminho_modpack)
+                                // Para instâncias de modpack antigas, recuperar ícone real salvo em modpack.json.
+                                let icone_generico = instance
+                                    .icon
+                                    .as_deref()
+                                    .map(|icone| icone.contains("api.dicebear.com"))
+                                    .unwrap_or(true);
+                                if icone_generico {
+                                    let caminho_modpack = entry.path().join("modpack.json");
+                                    if caminho_modpack.exists() {
+                                        let mut encontrou_icone_modpack = false;
+                                        if let Ok(conteudo_modpack) =
+                                            std::fs::read_to_string(&caminho_modpack)
+                                        {
+                                            if let Ok(json_modpack) =
+                                                serde_json::from_str::<serde_json::Value>(
+                                                    &conteudo_modpack,
+                                                )
                                             {
-                                                if let Ok(json_modpack) =
-                                                    serde_json::from_str::<serde_json::Value>(
-                                                        &conteudo_modpack,
-                                                    )
+                                                if let Some(icone_modpack) = json_modpack["icon"]
+                                                    .as_str()
+                                                    .map(|valor| valor.trim().to_string())
+                                                    .filter(|valor| !valor.is_empty())
                                                 {
-                                                    if let Some(icone_modpack) = json_modpack
-                                                        ["icon"]
-                                                        .as_str()
-                                                        .map(|valor| valor.trim().to_string())
-                                                        .filter(|valor| !valor.is_empty())
-                                                    {
-                                                        instance.icon = Some(icone_modpack);
-                                                        encontrou_icone_modpack = true;
-                                                        precisa_salvar = true;
-                                                    }
+                                                    instance.icon = Some(icone_modpack);
+                                                    encontrou_icone_modpack = true;
+                                                    precisa_salvar = true;
                                                 }
                                             }
-                                            if !encontrou_icone_modpack {
-                                                instance.icon = None;
-                                            }
+                                        }
+                                        if !encontrou_icone_modpack {
+                                            instance.icon = None;
                                         }
                                     }
-
-                                    if precisa_salvar {
-                                        Self::salvar_instancia_em_arquivo(&config_path, &instance);
-                                    }
-
-                                    if !ids_vistos.insert(id.clone()) {
-                                        println!(
-                                            "Instância duplicada ignorada (id repetido): {} em {:?}",
-                                            id,
-                                            entry.path()
-                                        );
-                                        continue;
-                                    }
-                                    instances.push(instance);
                                 }
-                                Err(e) => {
-                                    println!("Erro ao parsear instance.json: {}", e);
+
+                                if precisa_salvar {
+                                    Self::salvar_instancia_em_arquivo(&config_path, &instance);
                                 }
+
+                                if !ids_vistos.insert(id.clone()) {
+                                    println!(
+                                        "Instância duplicada ignorada (id repetido): {} em {:?}",
+                                        id,
+                                        entry.path()
+                                    );
+                                    continue;
+                                }
+                                instances.push(instance);
                             }
-                        } else {
-                            println!("Erro ao ler instance.json");
+                            Err(e) => {
+                                println!("Erro ao parsear instance.json: {}", e);
+                            }
                         }
                     }
                 }
@@ -1233,6 +1359,66 @@ impl LauncherState {
 #[cfg(test)]
 mod testes_instancias {
     use super::LauncherState;
+
+    #[test]
+    fn recupera_config_truncada_sem_perder_original_ou_mundo() {
+        let raiz = tempfile::tempdir().unwrap();
+        let pasta = raiz.path().join("Aventura");
+        std::fs::create_dir_all(pasta.join("saves")).unwrap();
+        std::fs::write(pasta.join("saves/mundo"), b"original").unwrap();
+        let config = pasta.join("instance.json");
+        std::fs::write(&config, b"{").unwrap();
+        std::fs::write(pasta.join("version_manifest.json"), r#"{"id":"1.21.1"}"#).unwrap();
+        std::fs::write(pasta.join("fabric_manifest.json"), r#"{"inheritsFrom":"1.21.1","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}"#).unwrap();
+        let estado = LauncherState::new();
+        *estado.instances_path.lock().unwrap() = raiz.path().to_owned();
+        for _ in 0..2 {
+            let lista = estado.get_instances().unwrap();
+            assert_eq!(lista.len(), 1);
+            assert_eq!(lista[0].name, "Aventura");
+            assert_eq!(lista[0].loader_type.as_deref(), Some("Fabric"));
+            assert_eq!(lista[0].loader_version.as_deref(), Some("0.16.9"));
+        }
+        let copias: Vec<_> = pasta
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "corrupt"))
+            .collect();
+        assert_eq!(copias.len(), 1);
+        assert_eq!(std::fs::read(copias[0].path()).unwrap(), b"{");
+        assert_eq!(
+            std::fs::read(pasta.join("saves/mundo")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn recupera_config_ausente_so_com_evidencia_de_uso_e_loader_inequivoco() {
+        let pasta = tempfile::tempdir().unwrap();
+        let config = pasta.path().join("instance.json");
+        std::fs::write(
+            pasta.path().join("version_manifest.json"),
+            r#"{"id":"1.21.1"}"#,
+        )
+        .unwrap();
+        assert!(LauncherState::recuperar_config(&config).is_none());
+        std::fs::write(pasta.path().join("options.txt"), "").unwrap();
+        let perfil = pasta.path().join("forge_manifest.json");
+        std::fs::write(&perfil, "{}").unwrap();
+        assert!(LauncherState::recuperar_config(&config).is_none());
+        assert!(!config.exists());
+        std::fs::remove_file(perfil).unwrap();
+        let texto = LauncherState::recuperar_config(&config).unwrap();
+        assert_eq!(
+            LauncherState::ler_instancia_do_conteudo(&texto)
+                .unwrap()
+                .0
+                .loader_type
+                .as_deref(),
+            Some("Vanilla")
+        );
+    }
 
     const INSTANCIA_VALIDA: &str = r#"{
         "id": "teste",

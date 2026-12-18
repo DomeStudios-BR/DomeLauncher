@@ -1198,7 +1198,8 @@ pub(crate) async fn criar_instancia_base_importada(
 
     let config_path = instance_path.join("instance.json");
     let content = serde_json::to_string_pretty(&instance).map_err(|e| e.to_string())?;
-    std::fs::write(config_path, content).map_err(|e| e.to_string())?;
+    crate::launcher::LauncherState::gravar_config(&config_path, content)
+        .map_err(|e| e.to_string())?;
 
     let version_manifest_path = instance_path.join("version_manifest.json");
     let version_content = serde_json::to_string_pretty(&details).map_err(|e| e.to_string())?;
@@ -1289,7 +1290,7 @@ pub(crate) fn atualizar_icones_instancias_modrinth_existentes(
                 instancia.name, e
             )
         })?;
-        std::fs::write(&caminho_config, conteudo).map_err(|e| {
+        crate::launcher::LauncherState::gravar_config(&caminho_config, conteudo).map_err(|e| {
             format!(
                 "Erro ao atualizar capa da instância {}: {}",
                 instancia.name, e

@@ -356,7 +356,9 @@ async fn launch_instance_com_opcoes(
     instance.last_played = Some(agora.clone());
     instance.sessao_iniciada_em = Some(agora);
     if let Ok(instance_json) = serde_json::to_string_pretty(&instance) {
-        if let Err(e) = std::fs::write(&instance_config_path, instance_json) {
+        if let Err(e) =
+            crate::launcher::LauncherState::gravar_config(&instance_config_path, instance_json)
+        {
             eprintln!(
                 "[Launch] Aviso: falha ao salvar início de sessão em {:?}: {}",
                 instance_config_path, e

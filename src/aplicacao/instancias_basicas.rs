@@ -425,7 +425,7 @@ fn atualizar_nome_instancia(
     let new_content = serde_json::to_string_pretty(&instance)
         .map_err(|e| format!("Erro ao serializar instance.json: {}", e))?;
 
-    std::fs::write(&config_path, new_content)
+    crate::launcher::LauncherState::gravar_config(&config_path, new_content)
         .map_err(|e| format!("Erro ao salvar instance.json: {}", e))?;
 
     Ok(())
@@ -594,7 +594,10 @@ pub(crate) async fn rename_instance_folder(
                     instance.id = id_base.clone();
                     instance.path = pasta_atual.clone();
                     if let Ok(new_content) = serde_json::to_string_pretty(&instance) {
-                        let _ = std::fs::write(&config_path, new_content);
+                        let _ = crate::launcher::LauncherState::gravar_config(
+                            &config_path,
+                            new_content,
+                        );
                     }
                 }
             }
@@ -630,7 +633,9 @@ pub(crate) async fn rename_instance_folder(
                     instance.path = pasta_nova.clone();
 
                     if let Ok(new_content) = serde_json::to_string_pretty(&instance) {
-                        if std::fs::write(&config_path, new_content).is_ok() {
+                        if crate::launcher::LauncherState::gravar_config(&config_path, new_content)
+                            .is_ok()
+                        {
                             salvou = true;
                             break;
                         }

@@ -890,7 +890,8 @@ pub(crate) async fn create_instance(
     // Salvar instance.json
     let config_path = instance_path.join("instance.json");
     let content = serde_json::to_string_pretty(&instance).map_err(|e| e.to_string())?;
-    std::fs::write(config_path, content).map_err(|e| e.to_string())?;
+    crate::launcher::LauncherState::gravar_config(&config_path, content)
+        .map_err(|e| e.to_string())?;
 
     // Salvar version_manifest.json (para uso no launch)
     let version_manifest_path = instance_path.join("version_manifest.json");
