@@ -81,14 +81,19 @@ fn validar_requisitos_instancia(
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ModpackInfo {
+    #[serde(alias = "project_id")]
     pub(crate) project_id: String,
+    #[serde(alias = "version_id")]
     pub(crate) version_id: String,
     pub(crate) file_id: Option<String>,
     pub(crate) name: String,
+    #[serde(default)]
     author: String,
     pub(crate) icon: Option<String>,
+    #[serde(default)]
     slug: String,
     pub(crate) source: String,
+    #[serde(default, alias = "installed_version")]
     pub(crate) installed_version: String,
     #[serde(default)]
     assinatura_conteudo: Option<String>,
@@ -297,7 +302,7 @@ pub(crate) fn salvar_info_em_pasta(
     let content = serde_json::to_string_pretty(&modpack_info)
         .map_err(|e| format!("Erro ao serializar modpack.json: {}", e))?;
 
-    std::fs::write(&modpack_path, content)
+    LauncherState::gravar_config(&modpack_path, content)
         .map_err(|e| format!("Erro ao salvar modpack.json: {}", e))?;
 
     // Sincronizar ícone da instância com o ícone do modpack.
@@ -318,7 +323,7 @@ pub(crate) fn salvar_info_em_pasta(
                     }
                     let novo_conteudo = serde_json::to_string_pretty(&json_instancia)
                         .map_err(|e| format!("Erro ao serializar instance.json: {}", e))?;
-                    std::fs::write(&instance_json_path, novo_conteudo)
+                    LauncherState::gravar_config(&instance_json_path, novo_conteudo)
                         .map_err(|e| format!("Erro ao atualizar ícone da instância: {}", e))?;
                 }
             }
@@ -867,15 +872,20 @@ pub(crate) fn ler_modpack_info(
 ) -> Result<Option<ModpackInfo>, String> {
     let modpack_path = instance_path.join("modpack.json");
 
-    if !modpack_path.exists() {
-        return Ok(identificar_modpack_externo(instance_path));
-    }
-
-    let content = std::fs::read_to_string(&modpack_path)
-        .map_err(|e| format!("Erro ao ler modpack.json: {}", e))?;
-
-    let mut info: ModpackInfo = serde_json::from_str(&content)
-        .map_err(|e| format!("Erro ao parsear modpack.json: {}", e))?;
+    let mut info = match std::fs::read(&modpack_path) {
+        Ok(bytes) => match serde_json::from_slice::<ModpackInfo>(&bytes) {
+            Ok(info) => info,
+            Err(erro) => {
+                return identificar_modpack_externo(instance_path)
+                    .map(Some)
+                    .ok_or_else(|| format!("Erro ao parsear modpack.json: {erro}"))
+            }
+        },
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(identificar_modpack_externo(instance_path))
+        }
+        Err(erro) => return Err(format!("Erro ao ler modpack.json: {erro}")),
+    };
 
     if !somente_metadados {
         info.modificado = info
@@ -977,6 +987,27 @@ mod testes {
     use super::{
         montar_url_cdn_curseforge, requisitos::RequisitosModpack, validar_requisitos_instancia,
     };
+
+    #[test]
+    fn perfil_externo_recupera_vinculo_sem_sobrescrever_registro_zerado() {
+        let pasta = tempfile::tempdir().unwrap();
+        std::fs::write(pasta.path().join("modpack.json"), [0; 20]).unwrap();
+        std::fs::write(
+            pasta.path().join("profile.json"),
+            r#"{"name":"Hardium3","linked_data":{"project_id":"abc","version_id":"def"}}"#,
+        )
+        .unwrap();
+        let info = super::ler_modpack_info(pasta.path(), true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.name, "Hardium3");
+        assert_eq!(info.project_id, "abc");
+        assert_eq!(info.version_id, "def");
+        assert_eq!(
+            std::fs::read(pasta.path().join("modpack.json")).unwrap(),
+            [0; 20]
+        );
+    }
 
     #[tokio::test]
     async fn download_so_substitui_destino_depois_de_validar_hash() {

@@ -1283,6 +1283,102 @@ impl LauncherState {
         Ok(())
     }
 
+    fn restaurar_apresentacao(instancia: &mut Instance) -> bool {
+        let generico = instancia
+            .icon
+            .as_deref()
+            .is_none_or(|icone| icone.trim().is_empty() || icone.contains("api.dicebear.com"));
+        let padrao = instancia.name == instancia.id
+            && instancia.last_played.is_none()
+            && instancia.tempo_total_jogado_segundos == 0;
+        if !generico && !padrao {
+            return false;
+        }
+        let pasta = &instancia.path;
+        let mut mudou = false;
+        let mut nome = None;
+        let mut capa = None;
+        if let Ok(Some(info)) = crate::comandos::modpacks::ler_modpack_info(pasta, true) {
+            if !info.name.trim().is_empty() && info.name != "Modpack" {
+                nome = Some(info.name);
+            }
+            capa = info
+                .icon
+                .filter(|i| !i.trim().is_empty() && !i.contains("api.dicebear.com"));
+        }
+        if generico && capa.is_none() {
+            if let Ok(bytes) = std::fs::read(pasta.join("modpack.json")) {
+                if let Ok(dados) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    capa = dados["icon"].as_str().map(str::to_owned);
+                    if nome.is_none() {
+                        nome = dados["name"]
+                            .as_str()
+                            .filter(|n| !n.trim().is_empty())
+                            .map(str::to_owned);
+                    }
+                }
+            }
+        }
+        if padrao {
+            // Backups de atualização podem ser de outra versão. Nunca copiar loader,
+            // argumentos, arquivos gerenciados ou o vínculo do projeto anterior.
+            let anterior = pasta.parent().and_then(|raiz| {
+                [".social-backups", ".dome-backups-instancias"]
+                    .into_iter()
+                    .filter_map(|dir| std::fs::read_dir(raiz.join(dir)).ok())
+                    .flatten()
+                    .flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .filter_map(|e| {
+                        let dados = std::fs::read_to_string(e.path().join("instance.json")).ok()?;
+                        let (registro, _) = Self::ler_instancia_do_conteudo(&dados).ok()?;
+                        (registro.id == instancia.id && registro.path == *pasta).then_some(registro)
+                    })
+                    .max_by_key(|r| r.tempo_total_jogado_segundos)
+            });
+            if let Some(antiga) = anterior {
+                if !antiga.name.trim().is_empty() && antiga.name != instancia.id {
+                    nome = Some(antiga.name);
+                }
+                capa = capa.or(antiga.icon);
+                mudou = instancia.created != antiga.created
+                    || antiga.last_played.is_some()
+                    || antiga.tempo_total_jogado_segundos > 0;
+                instancia.created = antiga.created;
+                instancia.last_played = antiga.last_played;
+                instancia.tempo_total_jogado_segundos = antiga.tempo_total_jogado_segundos;
+            }
+            if nome.is_none() {
+                // A importação acrescenta um UUID quando a pasta original já existe.
+                nome = instancia
+                    .id
+                    .len()
+                    .checked_sub(37)
+                    .and_then(|i| instancia.id.split_at_checked(i))
+                    .filter(|(base, sufixo)| {
+                        !base.is_empty()
+                            && sufixo
+                                .strip_prefix('-')
+                                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                    })
+                    .map(|(base, _)| base.to_owned());
+            }
+            if let Some(nome) = nome.filter(|n| n != &instancia.id) {
+                instancia.name = nome;
+                mudou = true;
+            }
+        }
+        if generico {
+            if let Some(icone) =
+                capa.filter(|icone| !icone.trim().is_empty() && !icone.contains("api.dicebear.com"))
+            {
+                instancia.icon = Some(icone);
+                mudou = true;
+            }
+        }
+        mudou
+    }
+
     pub fn get_instances(&self) -> Result<Vec<Instance>, String> {
         self.ler_biblioteca().map(|(lista, _)| lista)
     }
@@ -1323,40 +1419,7 @@ impl LauncherState {
                                     precisa_salvar = true;
                                 }
 
-                                // Para instâncias de modpack antigas, recuperar ícone real salvo em modpack.json.
-                                let icone_generico = instance
-                                    .icon
-                                    .as_deref()
-                                    .map(|icone| icone.contains("api.dicebear.com"))
-                                    .unwrap_or(true);
-                                if icone_generico {
-                                    let caminho_modpack = entry.path().join("modpack.json");
-                                    if caminho_modpack.exists() {
-                                        let mut encontrou_icone_modpack = false;
-                                        if let Ok(conteudo_modpack) =
-                                            std::fs::read_to_string(&caminho_modpack)
-                                        {
-                                            if let Ok(json_modpack) =
-                                                serde_json::from_str::<serde_json::Value>(
-                                                    &conteudo_modpack,
-                                                )
-                                            {
-                                                if let Some(icone_modpack) = json_modpack["icon"]
-                                                    .as_str()
-                                                    .map(|valor| valor.trim().to_string())
-                                                    .filter(|valor| !valor.is_empty())
-                                                {
-                                                    instance.icon = Some(icone_modpack);
-                                                    encontrou_icone_modpack = true;
-                                                    precisa_salvar = true;
-                                                }
-                                            }
-                                        }
-                                        if !encontrou_icone_modpack {
-                                            instance.icon = None;
-                                        }
-                                    }
-                                }
+                                precisa_salvar |= Self::restaurar_apresentacao(&mut instance);
 
                                 if precisa_salvar {
                                     Self::salvar_instancia_em_arquivo(&config_path, &instance);
@@ -1479,6 +1542,36 @@ mod testes_instancias {
             assert_eq!(lista[0].loader_version.as_deref(), Some("21.1.267"));
             std::fs::remove_file(&config).unwrap();
         }
+    }
+
+    #[test]
+    fn restaura_cartao_reparado_sem_reverter_loader_ou_nome_personalizado() {
+        let raiz = tempfile::tempdir().unwrap();
+        let mut atual = LauncherState::ler_instancia_do_conteudo(INSTANCIA_VALIDA)
+            .unwrap()
+            .0;
+        atual.path = raiz.path().join("teste");
+        atual.name = atual.id.clone();
+        std::fs::create_dir(&atual.path).unwrap();
+        let mut antiga = atual.clone();
+        antiga.name = "Hardium3".into();
+        antiga.icon = Some("capa.png".into());
+        antiga.version = "1.20.1".into();
+        antiga.tempo_total_jogado_segundos = 7200;
+        let backup = raiz.path().join(".social-backups/abc");
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(
+            backup.join("instance.json"),
+            serde_json::to_vec(&antiga).unwrap(),
+        )
+        .unwrap();
+        assert!(LauncherState::restaurar_apresentacao(&mut atual));
+        assert_eq!(atual.name, "Hardium3");
+        assert_eq!(atual.icon.as_deref(), Some("capa.png"));
+        assert_eq!(atual.version, "1.21.1");
+        assert_eq!(atual.tempo_total_jogado_segundos, 7200);
+        atual.name = "Personalizado".into();
+        assert!(!LauncherState::restaurar_apresentacao(&mut atual));
     }
 
     const INSTANCIA_VALIDA: &str = r#"{
