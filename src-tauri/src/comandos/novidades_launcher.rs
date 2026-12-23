@@ -23,6 +23,7 @@ struct RespostaNovidadesLauncher {
 pub async fn get_launcher_news(
     api_base_url: String,
     limite: Option<u8>,
+    inicio: Option<u32>,
 ) -> Result<Vec<NovidadeLauncher>, String> {
     let base = normalizar_api_base_url(&api_base_url)?;
     let limite = limite.unwrap_or(8).clamp(1, 30);
@@ -31,7 +32,10 @@ pub async fn get_launcher_news(
         .build()
         .map_err(|_| "Não foi possível preparar o cliente de novidades.".to_string())?
         .get(format!("{base}/api/launcher/novidades"))
-        .query(&[("limite", limite)])
+        .query(&[
+            ("limite", u32::from(limite)),
+            ("inicio", inicio.unwrap_or(0)),
+        ])
         .send()
         .await
         .map_err(|_| "Não foi possível conectar ao serviço de novidades.".to_string())?;

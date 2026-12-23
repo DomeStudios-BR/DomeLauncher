@@ -250,8 +250,8 @@ Cabeçalho e rodapé permanecem fixos; notas extensas podem ser percorridas por 
 
 A Home combina duas fontes e ordena tudo pela data de publicação:
 
-- `GET /api/launcher/novidades?limite=8`, consultado pelo comando nativo `get_launcher_news`, para notícias e
-  atualizações publicadas no painel da Dome Studios. A leitura nativa evita depender de CORS na WebView.
+- `GET /api/launcher/novidades?limite=8&inicio=0`, consultado pelo comando nativo `get_launcher_news`, para notícias e
+  devlogs e atualizações do site e do launcher. A Home mostra quatro cartões por página e avança pelo histórico em lotes de oito publicações da Dome. A leitura nativa evita depender de CORS na WebView.
   A API consulta a release mais recente de `levigarciia/DomeLauncher` no GitHub e a importa uma única vez
   como atualização publicada e editável; novas releases entram pelo mesmo fluxo;
 - notícias oficiais do Minecraft, carregadas pelo comando nativo descrito abaixo.

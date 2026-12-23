@@ -14,7 +14,7 @@ interface NoticiaMinecraft {
     imagem_url: string | null;
     publicado_em: string;
     origem?: "minecraft" | "dome";
-    categoria?: "noticia" | "atualizacao";
+    categoria?: "noticia" | "atualizacao" | "devlog";
     conteudo_local?: string;
 }
 
@@ -24,7 +24,7 @@ interface NovidadeDomeApi {
     resumo: string;
     conteudo: string;
     imagemUrl: string;
-    categoria: "noticia" | "atualizacao";
+    categoria: "noticia" | "atualizacao" | "devlog";
     versao: string;
     publicadoEm: string;
 }
@@ -53,6 +53,19 @@ function formatarData(data: string): string {
     });
 }
 
+function converterDome(item: NovidadeDomeApi): NoticiaMinecraft {
+    return {
+        titulo: item.titulo,
+        descricao: item.resumo,
+        url: `dome://${item.id}`,
+        imagem_url: item.imagemUrl || null,
+        publicado_em: item.publicadoEm,
+        origem: "dome" as const,
+        categoria: item.categoria,
+        conteudo_local: item.conteudo,
+    };
+}
+
 export function NoticiasMinecraft() {
     const [noticias, setNoticias] = useState<NoticiaMinecraft[]>([]);
     const [carregando, setCarregando] = useState(true);
@@ -61,6 +74,10 @@ export function NoticiasMinecraft() {
     const [conteudo, setConteudo] = useState<ConteudoNoticiaMinecraft | null>(null);
     const [carregandoArtigo, setCarregandoArtigo] = useState(false);
     const [erroArtigo, setErroArtigo] = useState<string | null>(null);
+    const [pagina, setPagina] = useState(0);
+    const [mais, setMais] = useState(false);
+    const [buscando, setBuscando] = useState(false);
+    const [falhaPagina, setFalhaPagina] = useState(false);
     const consultaAtual = useRef(0);
     const noticiasPorOrigem = useRef<{ minecraft: NoticiaMinecraft[]; dome: NoticiaMinecraft[] }>({
         minecraft: [],
@@ -87,20 +104,12 @@ export function NoticiasMinecraft() {
                 cache.minecraft = minecraft.value.map((item) => ({ ...item, origem: "minecraft" as const }));
             }
             if (dome.status === "fulfilled") {
-                cache.dome = dome.value.map((item) => ({
-                    titulo: item.titulo,
-                    descricao: item.resumo,
-                    url: `dome://${item.id}`,
-                    imagem_url: item.imagemUrl || null,
-                    publicado_em: item.publicadoEm,
-                    origem: "dome" as const,
-                    categoria: item.categoria,
-                    conteudo_local: item.conteudo,
-                }));
+                setMais(dome.value.length === 8);
+                cache.dome = dome.value.map(converterDome);
             }
             const todas = [...cache.minecraft, ...cache.dome];
             todas.sort((a, b) => new Date(b.publicado_em).getTime() - new Date(a.publicado_em).getTime());
-            setNoticias((anteriores) => reconciliarLista(anteriores, todas.slice(0, 4), (item) => item.url));
+            setNoticias((anteriores) => reconciliarLista(anteriores, todas, (item) => item.url));
             if (!todas.length) throw new Error("Nenhuma novidade disponível.");
         } catch {
             if (consulta !== consultaAtual.current) return;
@@ -124,6 +133,32 @@ export function NoticiasMinecraft() {
         window.addEventListener("keydown", fecharComEscape);
         return () => window.removeEventListener("keydown", fecharComEscape);
     }, [noticiaAberta]);
+
+    async function avancar() {
+        if (buscando) return;
+        setFalhaPagina(false);
+        if ((pagina + 1) * 4 >= noticias.length && mais) {
+            setBuscando(true);
+            try {
+                const cache = noticiasPorOrigem.current;
+                const lote = await invoke<NovidadeDomeApi[]>("get_launcher_news", {
+                    apiBaseUrl: CONFIGURACAO_SOCIAL.apiBaseUrl, limite: 8, inicio: cache.dome.length,
+                });
+                const ids = new Set(cache.dome.map(item => item.url));
+                const novos = lote.map(converterDome).filter(item => !ids.has(item.url));
+                setMais(lote.length === 8 && novos.length > 0);
+                if (!novos.length) return;
+                cache.dome.push(...novos);
+                setNoticias(atuais => [...atuais, ...novos]);
+            } catch {
+                setFalhaPagina(true);
+                return;
+            } finally {
+                setBuscando(false);
+            }
+        }
+        setPagina(pagina + 1);
+    }
 
     const abrirNoticia = async (noticia: NoticiaMinecraft) => {
         setNoticiaAberta(noticia);
@@ -183,7 +218,7 @@ export function NoticiasMinecraft() {
 
                 {!carregando && !erro && (
                     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-4">
-                        {noticias.map((noticia, indice) => (
+                        {noticias.slice(pagina * 4, pagina * 4 + 4).map((noticia, indice) => (
                             <motion.button
                                 key={noticia.url}
                                 type="button"
@@ -206,7 +241,7 @@ export function NoticiasMinecraft() {
                                         <Calendar size={10} />
                                         {formatarData(noticia.publicado_em)}
                                         {noticia.origem !== "minecraft" && (
-                                            <span className="text-emerald-300">· {noticia.categoria === "atualizacao" ? "Atualização" : "Dome Launcher"}</span>
+                                            <span className="text-emerald-300">· {noticia.categoria === "atualizacao" ? "Atualização" : noticia.categoria === "devlog" ? "Devlog" : "Dome Studios"}</span>
                                         )}
                                     </span>
                                     <h3 className="line-clamp-2 font-['MinecraftTen','Sora',sans-serif] text-[15px] leading-5 tracking-[0.2px] text-white">
@@ -218,6 +253,16 @@ export function NoticiasMinecraft() {
                                 </div>
                             </motion.button>
                         ))}
+                    </div>
+                )}
+                {!erro && !carregando && (noticias.length > 4 || mais) && (
+                    <div className="flex items-center justify-end gap-4 text-xs text-white/80">
+                        {falhaPagina && <span role="alert">Não foi possível carregar. Tente novamente.</span>}
+                        <button className="py-2 disabled:opacity-40" disabled={!pagina || buscando} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+                        <span aria-live="polite">Página {pagina + 1}</span>
+                        <button className="py-2 disabled:opacity-40" disabled={buscando || (!mais && (pagina + 1) * 4 >= noticias.length)} onClick={avancar}>
+                            {buscando ? "Carregando…" : "Próxima"}
+                        </button>
                     </div>
                 )}
             </motion.section>
@@ -256,7 +301,7 @@ export function NoticiasMinecraft() {
                                         <p className="mb-2 text-[10px] uppercase tracking-[0.18em] text-emerald-300">
                                             {noticiaAberta.origem === "minecraft"
                                                 ? "Minecraft News"
-                                                : noticiaAberta.categoria === "atualizacao" ? "Atualização do Dome Launcher" : "Dome Launcher"}
+                                                : noticiaAberta.categoria === "atualizacao" ? "Atualização do Dome Launcher" : noticiaAberta.categoria === "devlog" ? "Devlog" : "Dome Studios"}
                                         </p>
                                         <h2
                                             id="titulo-noticia-minecraft"
