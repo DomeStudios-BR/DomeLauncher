@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="119" height="28" role="img" aria-label="Open source">
+  <rect x=".5" y=".5" width="118" height="27" rx="13.5" fill="#181b24" stroke="#c3a6ff" stroke-opacity=".4"/>
+  <g transform="translate(10 6)"><path d="m5 4-4 4 4 4m8-8 4 4-4 4M11 2 7 14" stroke="#c3a6ff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="34" y="18.5" fill="#c3a6ff" font-family="Arial, sans-serif" font-size="12" font-weight="bold" textLength="72" lengthAdjust="spacingAndGlyphs">Open source</text>
+</svg>
