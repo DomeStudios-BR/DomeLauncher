@@ -12,12 +12,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/made%20in-Brazil-009c3b?style=flat-square" alt="Made in Brazil">
-  <a href="https://github.com/levigarciia/DomeLauncher/releases/latest">
-    <img src="https://img.shields.io/github/v/release/levigarciia/DomeLauncher?style=flat-square&color=22c55e&label=vers%C3%A3o" alt="Versão mais recente">
-  </a>
-  <img src="https://img.shields.io/badge/Minecraft-Vanilla%20%7C%20Fabric%20%7C%20Forge%20%7C%20NeoForge-22c55e?style=flat-square" alt="Vanilla, Fabric, Forge e NeoForge">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-8b5cf6?style=flat-square" alt="License: GPLv3"></a>
+  <img src="public/badges/brasil.svg" alt="Made in Brazil">
+  <a href="https://github.com/DomeStudios-BR/DomeLauncher/releases/latest"><img src="https://img.shields.io/github/v/release/DomeStudios-BR/DomeLauncher?style=for-the-badge&amp;logo=github&amp;labelColor=181b24&amp;color=3e3470&amp;label=vers%C3%A3o" alt="Versão mais recente"></a>
+  <img src="public/badges/minecraft.svg" alt="Vanilla, Fabric, Forge e NeoForge">
+  <a href="LICENSE"><img src="public/badges/open-source.svg" alt="Open source"></a>
 </p>
 
 ## Minecraft, sem complicação.
