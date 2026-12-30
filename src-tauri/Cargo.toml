@@ -3,6 +3,7 @@ name = "dome-launcher"
 version = "0.4.6"
 description = "Launcher desktop da Dome Studios para Minecraft"
 authors = ["Dome Studios"]
+license = "GPL-3.0-only"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
