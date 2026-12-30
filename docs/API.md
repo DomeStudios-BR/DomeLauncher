@@ -1,5 +1,9 @@
 # Comunicação do DomeLauncher com a API
 
+Na Dev-GPUI, os serviços Rust ficam em `src` e os fluxos portados os chamam diretamente.
+Os contratos HTTP descritos aqui continuam aplicáveis. As referências a `invoke`, WebView, CSP e
+`src-tauri/` descrevem o fluxo do aplicativo na old-tauri, usado como referência de comportamento.
+
 ## Relatos de problemas
 
 O botão Reportar problema abre um modal com título, descrição e prévia dos dados públicos do perfil Dome,
@@ -22,6 +26,7 @@ A interface sanitiza e mostra esses trechos antes do envio, reservando espaço p
 e `anexos`, com identificador e tipo de mídia. URLs de anexos são geradas pela API, não aceitas do cliente.
 Logs desmarcados são enviados como `null`. A API resolve a identidade pelo perfil autenticado e reaplica os filtros.
 O retorno confirmado é `{ numero, url }`, apontando para `https://github.com/DomeStudios-BR/DomeLauncher/issues/`.
+A interface nativa coleta em memória a inicialização e os erros apresentados pelo launcher.
 A confirmação no modal mostra apenas o sucesso e o botão Fechar, sem link da issue.
 O corpo publicado usa texto normal para a descrição, uma tabela de diagnóstico e logs recolhidos em detalhes.
 A referência técnica do envio permanece em um comentário HTML para apoiar a deduplicação sem poluir a leitura.
@@ -53,10 +58,19 @@ O código local não configura a credencial de produção e não comprova a impl
 
 ## Identidade Dome e onboarding
 
+Na Dev-GPUI, o launcher abre a página oficial de login num processo auxiliar. A URL inicial e o
+retorno OAuth passam por pipes. O código é trocado no núcleo depois de validar origem, caminho,
+estado da tentativa e PKCE. As chamadas de sessão Dome e o arquivo protegido são os mesmos.
+O painel GPUI consulta amigos e mensagens pelas rotas HTTP descritas abaixo.
+
 O login Microsoft é a entrada principal do launcher. Após validar a conta Minecraft, o comando nativo troca o token
 Minecraft por uma sessão Dome em `POST /api/launcher/auth/minecraft/exchange`. A DomeAPI valida o token diretamente
 no serviço oficial, localiza o perfil pelo UUID ou cria um novo perfil, sem exigir Discord. A sessão social continua
 protegida no arquivo nativo `social-session.dat`.
+
+A janela de login permite as etapas intermediárias da Microsoft, incluindo a verificação da conta.
+O launcher captura apenas a navegação para o retorno OAuth cadastrado e valida o estado da tentativa
+antes de trocar o código. Fechar a janela cancela a espera, que expira após dez minutos.
 
 As requisições assinadas Xbox/SISU enviam exatamente os bytes usados na assinatura. Em caso de HTTP 403,
 se a hora do cabeçalho `Date` diferir em mais de 30 segundos da assinatura, o launcher refaz a assinatura e tenta
@@ -82,6 +96,17 @@ As Configurações oferecem dois fluxos de teste: reexibir somente o onboarding 
 O segundo encerra a presença social, remove `account.json`, `accounts.json` e `social-session.dat`, reinicia o
 onboarding e preserva instâncias, mundos, Java e configurações gerais.
 
+## Descoberta de servidores Minecraft Java
+
+Explorar consulta o catálogo público do Modrinth em `GET https://api.modrinth.com/v3/search` com
+`new_filters=project_types = minecraft_java_server`. Busca, paginação, ordenação e filtro por tipo de conteúdo
+são processados pelo Modrinth. Os cards mostram a contagem da última consulta de status
+indexada pelo catálogo. O jogador pode salvar o endereço em uma instância com `add_server` ou entrar
+com `launch_instance_to_server`. Em servidores com modpack, Jogar reutiliza uma instância que já
+tem o projeto e a versão indicados pelo Modrinth. Se essa versão estiver ausente, o launcher
+consulta `GET https://api.modrinth.com/v2/version/{id}`, instala em uma nova instância e entra
+no servidor depois de salvar os metadados. O link do modpack abre a página do projeto.
+
 ## Status de servidores Minecraft
 
 O comando nativo `ping_server` consulta o protocolo de status do Minecraft Java, tenta resolver registros DNS SRV
@@ -102,6 +127,10 @@ O endereço e a instância ficam disponíveis ao passar o mouse sobre o conteúd
 
 ## Texturas de skins e capas
 
+Na Dev-GPUI, as malhas e animações glTF originais são renderizadas nativamente. A tela usa os
+mesmos serviços Rust para consultar cosméticos, baixar texturas, enviar PNG e aplicar a capa. A
+última prévia da conta fica no cache local e reaparece se uma consulta falhar.
+
 As prévias 3D e miniaturas usam `baixar_textura_minecraft` para obter texturas de
 `textures.minecraft.net/texture/` pelo processo nativo. O comando força HTTPS, recusa redirecionamentos,
 limita a resposta a 1 MB e exige PNG, com timeout de 20 segundos. Texturas locais permanecem em Data URLs.
@@ -115,15 +144,12 @@ Contrato conferido no código em 12/09/2026, incluindo as rotas do checkout loca
 `DomeAPI/src/routes/social/`. Isso não comprova a revisão implantada em produção.
 A pasta irmã DomeAPI não é necessária para compilar o launcher.
 
-- [Configuração do build](../vite.config.ts) e [configuração social](../src/lib/configuracaoSocial.ts).
-- [OAuth Discord](../src-tauri/src/discord_social.rs).
-- [Cliente HTTP e contratos Rust](../src-tauri/src/comandos/social_launcher.rs).
-- [Interface e Socket.IO](../src/components/SocialSidebar.tsx).
-- [Tipos sociais](../src/components/social/tiposSocial.ts) e [persistência](../src-tauri/src/launcher.rs).
-- [Registro de comandos](../src-tauri/src/aplicacao/bootstrap.rs).
+- [OAuth Discord](../src/discord_social.rs).
+- [Cliente HTTP e contratos Rust](../src/comandos/social_launcher.rs).
+- [Interface social](../src/interface/social.rs) e [conexão em tempo real](../src/social_tempo_real.rs).
+- [Persistência](../src/launcher.rs).
 
-HTTP segue `React → invoke Tauri → reqwest/Rust → DomeAPI → JSON → React`.
-Presença e notificações seguem `React → socket.io-client → DomeAPI` diretamente.
+O GPUI chama os serviços Rust diretamente. As requisições HTTP usam reqwest e as notificações usam Socket.IO.
 Pacotes de instâncias passam por HTTP no Rust; Socket.IO transporta pedidos, estados e tokens.
 
 A tela de perfil próprio reutiliza `GET /api/launcher/social/profile/me` e `GET /api/launcher/friends`.
@@ -178,7 +204,7 @@ A interface reaproveita a lista ao alternar abas; importações e novas leituras
 O ID exato seleciona a versão instalada mesmo
 quando o JAR foi renomeado. Reconhecer um arquivo CurseForge sem download não libera sua distribuição:
 a troca mantém o filtro de Minecraft/loader e informa quando a plataforma não disponibiliza download.
-`cargo test --manifest-path src-tauri/Cargo.toml identificacao_mods` usa arquivos e HTTP locais;
+`cargo test --locked identificacao_mods` usa arquivos e HTTP locais;
 `bun run verificar:conteudo-instancia` usa IPC simulado. Essas verificações não substituem consultas reais
 às plataformas e a troca de versão na janela nativa.
 O teste opcional `consulta_remota_mods_externos` lê a pasta indicada por `DOME_TESTE_INSTANCIA`, sem alterar
@@ -341,8 +367,10 @@ O normalizador de `discord_social.rs` é menos restritivo e aceita prefixo HTTP 
 | `POST /auth/discord/exchange` | `login_discord_social` | `{ code, codeVerifier, redirectUri }` → sessão completa |
 | `POST /auth/refresh` | `refresh_launcher_social_session` | `{ refreshToken }` → `{ accessToken, expiraEm }` |
 | `POST /auth/logout` | `logout_launcher_social` | Sem corpo; retorno IPC `void` após sucesso HTTP |
-| `GET /social/profile/me` | `get_launcher_social_profile` | Perfil direto, sem envelope `perfil` |
+| `GET /social/profile/me` | `get_launcher_social_profile` | `{ perfil }` |
 | `PATCH /social/profile/me` | `save_launcher_social_profile` | `{ nomeSocial?, handle?, contaMinecraftPrincipalUuid? }` → `{ sucesso?, perfil? }` |
+| `POST /social/profile/me/media` | usado por `save_launcher_profile_presentation` | PNG, JPEG ou WebP binário, até 12 MiB → `{ imagemUrl }` |
+| `PUT /social/profile/me/presentation` | `save_launcher_profile_presentation` | Avatar, banner, até três capturas, emblemas ordenados, bio, instâncias recentes e favoritas → `{ perfil }` |
 | `GET /social/profile/me/comments` | `get_launcher_profile_comments` | `{ comentarios }`, do mais recente ao mais antigo, com nome e avatar atuais do autor |
 | `POST /social/profile/me/comments` | `post_launcher_profile_comment` | `{ conteudo }` → comentário criado com a identidade real do autor |
 | `DELETE /social/profile/me/comments/:id` | `delete_launcher_profile_comment` | Exclusão autenticada pelo autor do comentário ou dono do perfil |
@@ -592,19 +620,23 @@ mantém o status. A API local responde erros como `{ erro: { codigo, mensagem } 
 Rejeições de `invoke` podem ser strings. O helper `mensagemErro` preserva strings de rejeição nativa e mensagens de `Error`. Não presuma que o usuário viu o status HTTP.
 Não existe uma camada global de retry para essas chamadas.
 
-## Modpacks da Dome em beta
+## Projetos e moderação da Dome
 
-A fonte `dome` participa do Explorar somente para modpacks, com busca, paginação, filtros de Minecraft/loader
+A fonte `dome` participa do Explorar para modpacks e servidores Java. Modpacks têm busca, paginação, filtros de Minecraft/loader
 e ordenação por data ou downloads. Em Relevância, os projetos Dome aparecem antes dos resultados Modrinth/CurseForge,
 inclusive após carregar novas páginas, respeitando as fontes e os filtros selecionados.
 Projetos da Dome não são mesclados com projetos externos pelo nome.
 A publicação separa o projeto (nome, resumo, descrição Markdown e foto PNG) das versões imutáveis
 (número, notas e canal estável/beta/alpha). Projetos sem versão ficam fora da busca.
-A criação já exige uma instância da biblioteca ou um arquivo `.dome` e publica a primeira versão no mesmo fluxo.
-`Meus modpacks` no Explorar navega para uma página do launcher com lista de projetos, criação em cinco etapas
-(conteúdo, informações, descrição, versão e revisão) e abas de gestão (informações, descrição, versões e configurações).
+A criação de modpack exige uma instância da biblioteca ou um arquivo `.dome` e envia a primeira versão para análise no mesmo fluxo.
+`Projetos` reúne os modpacks e servidores Java do autor em uma única lista. Só moderadores veem as abas Projetos e Moderação.
+Ao salvar um servidor, `modpack` pode conter os IDs `projeto` e `versao` de uma versão publicada do próprio autor.
+Enviar `null` remove o vínculo. Omitir o campo numa edição preserva o vínculo anterior.
+O catálogo aceita `tipo=modpack` e `tipo=vanilla`. Se a versão vinculada sair do ar, o servidor fica oculto até o vínculo voltar a ser válido.
+Modpacks têm criação em quatro etapas
+(conteúdo, informações, versão e revisão) e abas de gestão (informações, descrição, versões e configurações).
 `Publicar modpack` no menu da biblioteca é a única entrada que abre o editor em modal, com instância e nome preenchidos.
-Ambas as apresentações reutilizam os mesmos campos e operações; a permissão beta também é verificada na página.
+Ambas as apresentações reutilizam os mesmos campos e operações.
 A lista de instâncias omite qualquer instalação com `modpack.json` reconhecido por `get_modpack_info`.
 Ao selecionar uma instância própria, nome e ícone são reutilizados nas informações. O ícone é normalizado em PNG
 para publicação, e a foto pode ser substituída pelo criador de ícones (geração ou importação PNG/JPEG/WebP). A importação não limita o tamanho do arquivo e normaliza a imagem em PNG de 256 × 256. O menu da biblioteca também omite a publicação de modpacks instalados.
@@ -613,16 +645,31 @@ Publicações sociais antigas para amigos continuam podendo ser tornadas privada
 
 O painel do site usa `GET /api/admin/launcher/modpacks/publicadores` e
 `PUT /api/admin/launcher/modpacks/publicadores/:perfilId`, com JSON `{ permitido }` e a sessão admin existente.
-A liberação fica em `publicadorModpacks` no perfil; padrão ausente significa negado. Revogar bloqueia
+A moderação no launcher usa o ID de Discord vinculado ao perfil Dome e comparado com `DOME_ADMIN_DISCORD_ID`
+(a configuração padrão corresponde à conta administrativa existente). O perfil autenticado pode criar e enviar
+projetos, exceto se `publicadorModpacks` estiver explicitamente desativado. Revogar bloqueia
 novos projetos, edições, retiradas, exclusões e versões, preservando as publicações existentes.
 A API revalida a permissão sob a mesma trava da alteração e da revogação.
+Alterar os dados salva um rascunho. A API grava cada nova versão já em análise. Somente projetos pendentes podem ser aprovados.
+Para autores Trusted, novas versões e envios explícitos de modpacks ou servidores são publicados imediatamente.
+Conceder ou remover Trusted mantém o estado dos projetos existentes. Projetos publicados antes da moderação mantêm a publicação até uma alteração
+ou retirada. Uma decisão usa a revisão enviada ao moderador e falha se o projeto tiver mudado.
+Na aba Moderação, o cartão mostra a foto do modpack e reúne as decisões no menu de três pontos.
+Retirar do Explorar confirma a retirada sem nota para o autor. Retirar com nota registra uma nota opcional junto da decisão.
 
 As rotas ficam em `/api/launcher/modpacks`:
 
 - `GET /`: busca pública; `busca`, `minecraft`, `loader`, `sort`, `offset` e `limit`.
 - `GET /permissao` e `GET /meus`: sessão Dome para ler liberação e projetos próprios.
-- `POST /` e `PATCH /:id`: sessão Dome, liberação beta e autoria; foto opcional em Data URL PNG preparado pelo criador de ícones, sem limite específico de 1 MiB (o corpo JSON mantém seu limite global de 2 MiB).
-- `POST /:id/versoes`: sessão Dome, liberação e autoria; publica um `.dome` validado, sem substituir versões existentes.
+- `GET /projetos`: sessão Dome, próprios para autores, todos para o moderador.
+- `GET /servidores`: catálogo público de servidores Dome com busca e paginação. O Explorar também mantém a fonte Modrinth.
+- `POST /servidores` e `PATCH /servidores/:id`: sessão Dome, permissão e autoria; grava nome, descrição e endereço Java em rascunho.
+- `POST /:id/enviar`: o autor encaminha o projeto para análise. Modpacks precisam de uma versão salva.
+- `POST /:perfilId/trusted` recebe `{ trusted: boolean }` do administrador. O menu de três pontos da moderação mostra a ação correspondente.
+- `GET /:id/versoes/:versao/revisao` lista os caminhos do pacote e do manifesto para o moderador, mesmo antes da publicação, sem contabilizar downloads.
+- `POST /:id/moderar`: o moderador envia `acao`, `revisao` e `motivo` opcional para aprovar, rejeitar ou retirar.
+- `POST /` e `PATCH /:id`: sessão Dome, permissão e autoria; foto opcional em Data URL PNG preparado pelo criador de ícones, sem limite específico de 1 MiB (o corpo JSON mantém seu limite global de 2 MiB).
+- `POST /:id/versoes`: sessão Dome, permissão e autoria; salva um `.dome` validado, sem substituir versões existentes.
 - `GET /:id`, `GET /:id/versoes` e `GET /:id/versoes/:versaoId/arquivo`: leitura/download públicos.
 - `DELETE /:id`: retira o projeto do Explorar e bloqueia novos downloads; instalações locais permanecem.
 - `GET /:id/minhas-versoes`: sessão Dome e autoria; lista versões próprias, inclusive de projetos retirados.
@@ -639,7 +686,7 @@ Pacotes e ícone do projeto são removidos; mídias da descrição mantêm seu c
 
 O upload da versão usa corpo binário: quatro bytes big-endian com o tamanho do JSON de metadados,
 JSON UTF-8 e os bytes do `.dome`. O limite beta é 64 MiB para o ZIP e 256 KiB para os metadados;
-o conteúdo completo admite 8 GiB e 10 mil entradas. Há limites de 20 projetos por publicador e 100 versões
+o conteúdo completo admite 8 GiB e 10 mil entradas. Há limites de 20 modpacks e 20 servidores por publicador e 100 versões
 por projeto. Fotos e pacotes ficam no S3, projetos na tabela `launcher.modpacks` registrada como `modpacks_dome`.
 O contador de downloads registra requisições GET aceitas, incluindo tentativas repetidas.
 
@@ -649,8 +696,8 @@ para UTC com sufixo `Z`. A API também aceita datas RFC3339 com fuso e nomes com
 em pacotes já exportados, mantendo a validação de loaders conhecidos, compatibilidade e versão do carregador.
 A publicação a partir de uma instância reutiliza a exportação social com referências oficiais Modrinth,
 SHA-256 e arquivos locais quando não reconhecidos. Reutiliza a árvore de seleção das transferências sociais para o autor escolher pastas e arquivos,
-sem selecionar conteúdo automaticamente. Mostra toda a prévia da instância; conteúdo fora das pastas permitidas e arquivos de opções/servidores fica visível,
-com seleção desabilitada. A publicação mantém as regras da API para pacotes públicos. Ao enviar um arquivo exportado, o Rust remove `instance.json` e metadados privados do manifesto.
+mostrando apenas os arquivos aceitos pela API. Mods, resource packs e shaders começam marcados e podem ser desmarcados.
+A publicação mantém as regras da API para pacotes públicos. Ao enviar um arquivo exportado, o Rust remove `instance.json` e metadados privados do manifesto.
 A API recusa mundos, credenciais, caminhos inseguros, arquivos fora das pastas permitidas e referências externas
 fora de `cdn.modrinth.com`.
 
@@ -718,9 +765,7 @@ ao plano. Cada arquivo informa `selecoes`, com as chaves dos projetos que precis
 A fila permite instalar os itens disponíveis e exibe os motivos dos pendentes. Durante o download,
 falhas deixam pendentes somente o projeto e os requerentes da dependência que falhou; os independentes
 continuam. Somente seleções concluídas saem da fila. Rever a fila consulta novamente os pendentes.
-`bun test scripts/tests/fila-instalacao.test.ts` e `bun run verificar:conteudo-instancia` cobrem
-continuação após falhas, dependências compartilhadas e nova tentativa, com IPC simulado na interface.
-O teste remoto opcional `cargo test --manifest-path src-tauri/Cargo.toml consulta_remota_fenestra_e_geckolib -- --ignored`
+O teste remoto opcional `cargo test --locked consulta_remota_fenestra_e_geckolib -- --ignored`
 confere listagem, resolução por projeto/arquivo e migração do Fenestra, além da resolução da GeckoLib para Forge 1.20.1.
 Versões exatas de arquivos CurseForge são resolvidas pelo comando
 `obter_versao_projeto_curseforge`; isso permite selecionar inclusive uma versão social que já saiu da primeira
@@ -756,7 +801,7 @@ não se infere a origem pelo nome. O vínculo do banco atual vem de `instance_li
 `bun run verificar:projetos-modpacks` verifica a interface com IPC simulado nas três fontes e guarda capturas
 em `output/verificacao-projetos`. Testes Rust exercitam publicação local, backup, remoção de mods, falha de download
 e travessia de caminho; não substituem instalar um pacote remoto e abrir Minecraft na janela nativa.
-O teste opcional `cargo test --manifest-path src-tauri/Cargo.toml consulta_remota_mods_modpacks_e_dependencias -- --ignored --nocapture`
+O teste opcional `cargo test --locked consulta_remota_mods_modpacks_e_dependencias -- --ignored --nocapture`
 consulta manifestos reais de Fabulously Optimized/Modrinth e RLCraft/CurseForge e dependências obrigatórias de
 Iris e Waystones. Essa consulta remota passou; não modifica instâncias nem inicia Minecraft.
 Discord Rich Presence em `comandos/presenca_discord.rs` também é distinto do social da DomeAPI.
