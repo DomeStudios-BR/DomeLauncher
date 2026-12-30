@@ -4,7 +4,7 @@
 
 
 <p align="center">
-  <a href="https://github.com/levigarciia/DomeLauncher/releases/latest"><strong>Baixar para Windows e Linux</strong></a>
+  <a href="https://github.com/DomeStudios-BR/DomeLauncher/releases/latest"><strong>Baixar para Windows e Linux</strong></a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="https://domestudios.com.br/domelauncher">Site oficial</a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
@@ -13,63 +13,36 @@
 
 <p align="center">
   <img src="public/badges/brasil.svg" alt="Made in Brazil">
-  <a href="https://github.com/DomeStudios-BR/DomeLauncher/releases/latest"><img src="public/badges/versao.svg" alt="Versão mais recente"></a>
+  <a href="https://github.com/DomeStudios-BR/DomeLauncher/releases/latest"><img src="https://raw.githubusercontent.com/DomeStudios-BR/DomeLauncher/selo-versao/public/badges/versao.svg" alt="Versão mais recente"></a>
   <img src="public/badges/minecraft.svg" alt="Vanilla, Fabric, Forge e NeoForge">
   <a href="LICENSE"><img src="public/badges/open-source.svg" alt="Open source"></a>
 </p>
 
-## Minecraft, sem complicação.
+## Seu Minecraft, do seu jeito
 
-O Dome Launcher úne os ambientes da curseforge e modrinth, melhora a organização e personalização em uma experiência única. Crie instâncias,
-descubra conteúdos, gerencie suas configurações e entre no jogo sem precisar montar tudo manualmente.
+O **Dome Launcher** é um aplicativo para organizar e jogar Minecraft Java Edition no Windows e no Linux. Quer jogar com os amigos à noite e voltar ao seu mundo de sobrevivência amanhã? Crie um perfil para cada jeito de jogar, com a versão, os mods e as texturas que você escolheu.
 
-<p align="center">
-  <img src="public/captura-inicio.png" alt="Tela inicial do Dome Launcher" width="100%">
-</p>
+> As imagens mostram uma prévia do Dome Launcher 0.5. A versão estável disponível para baixar tem um visual diferente.
 
-<p align="center">
-  <img src="public/readme-2.png" alt="Importe instâncias de outros launchers" width="100%">
-</p>
-<p align="center">
-  <img src="public/readme-3.png" alt="Compartilhe instâncias sem atrito" width="100%">
-</p>
+![Tela inicial do Dome Launcher com seis perfis de exemplo na biblioteca](public/captura-inicio.png)
 
+## Encontre mods e pacotes prontos
 
-## Tudo o que você precisa
+Em **Explorar**, você encontra conteúdos do **Modrinth** e do **CurseForge** na mesma busca. Escolha um modpack para começar com tudo pronto ou monte sua própria seleção de mods, texturas e shaders. Clique no coração para guardar o que quiser testar depois.
 
-| Organize | Personalize | Jogue junto |
-| :---: | :---: | :---: |
-| Biblioteca com grupos, busca e filtros | Mods, modpacks, texturas, shaders e skins 3D | Compartilhamento de instâncias com amigos |
-| Instâncias Vanilla, Fabric, Forge e NeoForge | RAM, argumentos JVM e resolução ajustáveis | Presença, amigos e chat integrados |
-| Java detectado e instalado automaticamente | Mundos, servidores e logs em um só lugar | Entrada direta em servidores |
+![Catálogo de modpacks com busca, filtros e favoritos](public/captura-explorar.png)
 
+## Como começar
 
-Importe suas instâncias do CurseForge, Modrinth e outros launchers compatíveis sem reconstruir cada perfil do zero.  Compartilhe suas configurações com amigos e mantenha o grupo jogando com o mesmo conteúdo, versões e ajustes.
+1. **[Baixe o Dome Launcher](https://github.com/DomeStudios-BR/DomeLauncher/releases/latest)** e escolha o arquivo para seu computador. No Windows, use o instalador que termina em `.exe`. No Linux, escolha `.AppImage` ou `.deb`.
+2. **Entre com a conta Microsoft** que você usa para jogar Minecraft Java Edition. O jogo é vendido separadamente.
+3. **Escolha como jogar.** Na biblioteca, clique em **Nova** para começar do zero ou em **Importar** para trazer um perfil de outro launcher.
+4. Abra o perfil e clique em **Jogar**.
 
+Quer usar os mesmos mods que seus amigos? Compartilhe o perfil com o grupo para que todos comecem com a mesma seleção.
 
-## Comece a jogar
+## Precisa de ajuda?
 
-1. Baixe o instalador na página de [Releases](https://github.com/levigarciia/DomeLauncher/releases/latest).
-2. No Windows, use o instalador `.exe`; no Linux, prefira o pacote `.deb` ou o `.AppImage`.
-3. Instale e abra o Dome Launcher.
-4. Entre com sua conta Microsoft, escolha ou crie uma instância e clique em **Jogar**.
+Entre no [Discord da Dome Studios](https://discord.domestudios.com.br) para tirar dúvidas, contar o que achou ou sugerir uma novidade.
 
-> É necessário ter uma conta Microsoft com Minecraft e conexão com a internet para autenticação e downloads.
->
-> No Linux, o launcher usa o WebKitGTK 4.1; no AppImage, instale `webkit2gtk-4.1` (no Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`) caso o erro de ambiente apareça.
-
-## Comunidade e suporte
-
-Encontrou um problema, tem uma sugestão ou quer acompanhar as novidades? Entre no
-[Discord da Dome Studios](https://discord.domestudios.com.br) ou visite o
-[site oficial](https://domestudios.com.br/domelauncher).
-
-<sub>Para contribuir com o projeto, consulte o [guia técnico](docs/AGENTS.md) e a [documentação da API](docs/API.md).</sub>
-
-## Licença e marca
-
-O código do Dome Launcher é distribuído sob a [GNU GPL versão 3](LICENSE) (`GPL-3.0-only`). Você pode estudar, modificar e distribuir o programa, inclusive comercialmente. Ao distribuir uma versão modificada, mantenha a GPLv3 e indique o que mudou e quando. Se distribuir binários, disponibilize o código-fonte correspondente conforme a seção 6 da licença.
-
-Para publicar um launcher derivado, use nome e ícone próprios. Você pode mencionar o Dome Launcher como origem do projeto. Consulte a [política de uso da marca](TRADEMARKS.md).
-
-Componentes de terceiros mantêm suas respectivas licenças.
+<sub>[Site oficial](https://domestudios.com.br/domelauncher) · [Licença GPLv3](LICENSE) · [Uso da marca](TRADEMARKS.md)</sub>
