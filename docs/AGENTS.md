@@ -37,7 +37,7 @@ compila com o xattr 0.2.3, dependência transitiva do cliente HTTP do GPUI. Use 
 | `src/launcher.rs` | Modelos, dados locais e persistência protegida |
 | `src/`, `index.html`, `scripts/verificar-*` | Interface e verificações de referência visual e funcional |
 
-A referência é o commit `0f3acda` da Dev-Tauri. Confira o tamanho padrão de 1280 × 800, o mínimo de
+A referência é o commit `0f3acda` da old-tauri. Confira o tamanho padrão de 1280 × 800, o mínimo de
 960 × 640, a barra lateral de 81 px, a barra superior de 68 px, o raio de 41 px, as fontes Minecraft
 e Sora e os ícones pixelados, além dos estados de carregamento, erro, vazio e seleção. Compare as duas
 janelas com os mesmos dados, escala e resolução. Capture também a abertura de modais, foco por teclado
@@ -309,7 +309,7 @@ seguem com o contrato anterior.
 
 ## Referência da versão Tauri
 
-As seções a seguir descrevem o aplicativo da Dev-Tauri e seus contratos para a migração. Os caminhos
+As seções a seguir descrevem o aplicativo da old-tauri e seus contratos para a migração. Os caminhos
 `src-tauri/` e os comandos de bundle destas seções referem-se àquela branch.
 
 ## Produto e documentação

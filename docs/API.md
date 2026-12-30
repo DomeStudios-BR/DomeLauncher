@@ -2,7 +2,7 @@
 
 Na Dev-GPUI, os serviços Rust ficam em `src` e os fluxos portados os chamam diretamente.
 Os contratos HTTP descritos aqui continuam aplicáveis. As referências a `invoke`, WebView, CSP e
-`src-tauri/` descrevem o fluxo do aplicativo na Dev-Tauri, usado como referência de comportamento.
+`src-tauri/` descrevem o fluxo do aplicativo na old-tauri, usado como referência de comportamento.
 
 ## Relatos de problemas
 
