@@ -5,6 +5,7 @@ description = "Launcher desktop da Dome Studios para Minecraft"
 authors = ["Dome Studios"]
 license = "GPL-3.0-only"
 edition = "2021"
+build = "src/build/build.rs"
 default-run = "dome-launcher"
 
 [features]
