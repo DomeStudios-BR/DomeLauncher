@@ -67,3 +67,11 @@ Encontrou um problema, tem uma sugestão ou quer acompanhar as novidades? Entre 
 [site oficial](https://domestudios.com.br/domelauncher).
 
 <sub>Para contribuir com o projeto, consulte o [guia técnico](docs/AGENTS.md) e a [documentação da API](docs/API.md).</sub>
+
+## Licença e marca
+
+O código do Dome Launcher é distribuído sob a [GNU GPL versão 3](LICENSE) (`GPL-3.0-only`). Você pode estudar, modificar e distribuir o programa, inclusive comercialmente. Ao distribuir uma versão modificada, mantenha a GPLv3 e indique o que mudou e quando. Se distribuir binários, disponibilize o código-fonte correspondente conforme a seção 6 da licença.
+
+Para publicar um launcher derivado, use nome e ícone próprios. Você pode mencionar o Dome Launcher como origem do projeto. Consulte a [política de uso da marca](TRADEMARKS.md).
+
+Componentes de terceiros mantêm suas respectivas licenças.
