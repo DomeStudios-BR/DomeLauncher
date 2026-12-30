@@ -17,7 +17,7 @@
     <img src="https://img.shields.io/github/v/release/levigarciia/DomeLauncher?style=flat-square&color=22c55e&label=vers%C3%A3o" alt="Versão mais recente">
   </a>
   <img src="https://img.shields.io/badge/Minecraft-Vanilla%20%7C%20Fabric%20%7C%20Forge%20%7C%20NeoForge-22c55e?style=flat-square" alt="Vanilla, Fabric, Forge e NeoForge">
-  <img src="https://img.shields.io/badge/source-available-8b5cf6?style=flat-square" alt="Source available">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-8b5cf6?style=flat-square" alt="License: GPLv3"></a>
 </p>
 
 ## Minecraft, sem complicação.
